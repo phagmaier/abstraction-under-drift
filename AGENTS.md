@@ -4,39 +4,59 @@ An exact Boolean program-synthesis experiment measuring how learned abstraction
 libraries affect future search effort under changing task distributions,
 comparing seven library-maintenance policies on identical task streams.
 
-**The implementation is Rust.** A Python prototype (`src/aud/`) came first and
-was abandoned for being too slow; it is retained *only* as a conformance
-reference and is not built, tested, or imported by anything.
+**The implementation is Rust.** A Python prototype came first and was abandoned
+for being too slow. It is **gone** — deleted in `d9281e2`, not archived under
+`src/`. What survives of it is `tests/python_parity.rs`, which holds expected
+values captured from it while it still ran; those values are a frozen contract,
+not a live comparison.
 
-> **Status:** the exact machinery is done and green (`cargo test`, 167 tests).
-> Ported and complete: reproducibility/versioning (`schemas.rs`), exact
-> semantics (`semantics.rs`), program AST (`ast.rs`), operators
-> (`operators.rs`), the deterministic reference enumerator (`enumerator.rs`),
-> discovery-index pricing (`pricing.rs`), and the base-complexity pipeline
-> (`mincost.rs`). Beyond the Python: `abstraction.rs` (the `SearchLibrary`
-> container, never implemented in Python) and `mine.rs` — a native greedy-MDL
-> miner that **replaces Stitch entirely**.
+> **Status:** the exact machinery and task generation are done and green
+> (`cargo test`, 210 tests).
 >
-> Also ported: seeded determinism (`rng.rs`), the reference docs (`docs/`), and
-> the configs (`configs/*.json`).
+> Complete: reproducibility/versioning (`schemas.rs`), exact semantics
+> (`semantics.rs`), program AST (`ast.rs`), operators (`operators.rs`), the
+> deterministic reference enumerator (`enumerator.rs`), discovery-index pricing
+> (`pricing.rs`), the base-complexity pipeline (`mincost.rs`), seeded
+> determinism (`rng.rs`), the `SearchLibrary` container (`abstraction.rs`), the
+> greedy-MDL miner that **replaces Stitch entirely** (`mine.rs`), the hidden
+> generator ASTs and regime grammars (`taskgen.rs`), and pool generation with
+> its audit (`pool.rs`).
 >
-> **Not yet built:** task generation, benchmark manifests, policies, the
-> continual runner, metrics, and stats. Also missing from the repo: a binary
-> entry point (`mincost::run_cli` is unreachable dead code) and the generated
-> `benchmarks/base_complexity/` tables.
+> The exact base-complexity tables exist and are frozen in
+> `benchmarks/base_complexity/`. Complexity bins were chosen at the §10.1 stage
+> gate on 2026-07-20 and live in `pool::SELECTED_COMPLEXITY_BINS`.
 >
-> **Next:** wire a real CLI, regenerate the base-complexity artifacts, then
-> structured task generation (§9 of the spec).
+> **Not yet built:** the `RANDOM` control, per-block exact-cost matching,
+> benchmark manifests, policies, the continual runner, metrics, and stats.
+>
+> **Next:** `RANDOM` (§8.3), exact-cost matching (§10.2), manifests (§8.6).
+> `to-do.md` is the ordered plan being worked through; its Phase 0 is stale
+> (both items are done).
 
 ## Get running
 
 ```bash
-cargo test              # 167 tests: 135 unit + 3 cli + 1 artifact + 15 contract + 7 mining + 6 parity
+cargo test              # 210 tests: 178 unit + 3 cli + 1 artifact + 15 contract + 7 mining + 6 parity
 cargo test --release    # the full-universe enumeration tests are much faster here
-cargo clippy -- -D warnings
+cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-cargo run --example mine_scale   # timing probe for the miner
 ```
+
+The binary is `aud <subcommand>`; only `mincost` is implemented.
+
+```bash
+cargo run --release -- mincost --help
+cargo run --example mine_scale             # miner timing probe
+cargo run --release --example bin_survey   # cost distribution + reachable targets (§10.1)
+cargo run --release --example pool_probe   # a full-sized task pool + its audit report
+```
+
+Regenerating the base tables is normally unnecessary and not cheap: the frozen
+run took **684 s** and 192 MiB peak RSS to enumerate 1,262,091,744 logical
+candidates up to cost 35 (recorded in the artifact itself, which is the
+authority — `docs/implementation_checklist.md` §8.2 still quotes a Python-era
+1,739 s for the same content hash). `--verify-repeat` triples that. See the
+known gaps below before deleting anything in `benchmarks/`.
 
 Rust 2024 edition. Dependencies are deliberately two: `sha2` and `thiserror`.
 JSON parsing/serialization, canonical hashing, RFC3339 timestamps, and SVG
@@ -74,6 +94,12 @@ add `serde`, `serde_json`, or a plotting crate to avoid writing 50 lines.**
   (`sha256` over `(arity, canonical operator truth table)`).
 - **Policies:** FLAT, ORACLE, FROZEN-C, APPEND-C, HISTORY-C, WINDOW-C, REPLAY-C.
 - **Replication unit:** the stream (≥12 independent streams).
+- **Regimes:** `P` (parity), `S` (selection), `T` (threshold), `P′` (parity's
+  return, disjoint targets), `MIX` (composition). Curriculum order, 100 tasks
+  each. `XOR`/`MUX`/`MAJ` are *generator-only* — never in the solver's DSL.
+- **Complexity bins:** easy `12–13`, middle `14–15`, hard `16–17`, on exact
+  `base_mincost`. Reachable costs run 5–31; nothing structured reaches 1–4 or
+  32–35, and `T` reaches nothing above 22.
 
 ## Layout
 
@@ -92,13 +118,19 @@ src/
   schemas.rs      DONE ✅  ConfigValue, canonical JSON + hashing, RunRecord, ExperimentConfig
   rng.rs          DONE ✅  SplitMix64 + xoshiro256**, unbiased next_below, named per-purpose streams
   errors.rs       DONE ✅  one thiserror enum per module
-  main.rs         STUB ⬜  still a toy; needs to become the real CLI
-  (missing)       TODO ⬜  taskgen · benchmark · policies · runner · metrics · stats
+  taskgen.rs      DONE ✅  GenNode + generator-only motifs, the P/S/T/P′/MIX grammars,
+                           TargetFilter (§8.2 constraints), rejection tallies
+  pool.rs         DONE ✅  oversized deduplicated pools, per-bin quotas, audit report,
+                           motif-recurrence check, inspection record
+  main.rs         PART ⬜  `aud <subcommand>` dispatcher; only `mincost` is wired,
+                           the rest are reserved names that exit non-zero
+  (missing)       TODO ⬜  RANDOM control · manifests · policies · runner · metrics · stats
 
 tests/
-  python_parity.rs        frozen expected values captured from the Python reference
-  experiment_contract.rs  executable form of docs/experiment_contract.md
-  mining.rs               miner ↔ enumerator ↔ pricing integration
+  python_parity.rs            frozen expected values captured from the Python reference
+  experiment_contract.rs      executable form of docs/experiment_contract.md
+  mining.rs                   miner ↔ enumerator ↔ pricing integration
+  base_complexity_artifact.rs the committed base tables load, verify, and hash as frozen
 configs/
   {pilot,core,robustness}.json   loaded and validated by `ExperimentConfig::from_json`
 docs/
@@ -107,8 +139,16 @@ docs/
   preregistration.md            skeleton, filled in at §22.5
 examples/
   mine_scale.rs      miner timing probe over enumerated corpora
+  bin_survey.rs      exact cost distribution + reachable targets per regime (§10.1)
+  pool_probe.rs      generates a full-sized pool against the exact tables
+benchmarks/base_complexity/
+  base_complexity.json         the exact tables — READ-ONLY, committed in cf6f18a
+  base_complexity_audit.json   cost histogram, sparse/dense costs, representatives
+  base_mincost_histogram.svg   the distribution, hand-rolled SVG
 
-src/aud/             ARCHIVE — the abandoned Python prototype. Reference only.
+Abstraction Under Drift.md   the spec
+to-do.md                     the ordered implementation plan being worked through
+README.md                    project-level introduction
 ```
 
 ### Where the real code lives
@@ -120,6 +160,16 @@ the bridge that turns an `Abstraction` into a callable search `Operator`.
 logical candidate rank *is* the experiment's cost unit. `pricing.rs` turns one
 enumeration run into an O(1) per-task price lookup. `mine.rs` learns new
 operators from solved programs.
+
+`taskgen.rs` and `pool.rs` are the task side. `taskgen.rs` owns `GenNode` — a
+second AST, separate from `ast::Node`, carrying the generator-only `XOR`/`MUX`/
+`MAJ`. The separation is the enforcement of rule 2: a hidden program cannot
+reach the enumerator because it does not typecheck. `TargetFilter` re-checks
+each candidate semantically (constants, projections, bare motifs and their input
+permutations, ≥3 essential inputs, the complexity gate) since no grammar can
+guarantee those. `pool.rs` turns single draws into the artifact: per-bin quotas
+at ≥10× one stream's need, dedup across the *whole* pool, and an audit that
+re-verifies the finished artifact rather than trusting the drawer.
 
 Two things both called "library", kept apart deliberately:
 `AbstractionLibrary` (concept id → definition, what `ast.rs` needs to expand)
@@ -151,13 +201,21 @@ failure → `MineError`.
 
 ## Known gaps (do not assume these work)
 
-- **No binary.** `main.rs` prints an assignment index. `mincost::run_cli` and
-  `CliOptions` are fully implemented but nothing calls them, so the
-  base-complexity artifacts have never been generated in this repo.
-- **`benchmarks/` and `runs/` do not exist here.** The Python project at
-  `~/Code/abstraction-under-drift/` has a generated `benchmarks/base_complexity/`;
-  regenerate those artifacts rather than copying them. Docs and configs are
-  ported (`docs/`, `configs/`).
+- **Only one subcommand exists.** `aud mincost` is wired end to end; `taskgen`,
+  `manifest`, `price`, `mine`, `run`, and `analyze` are reserved names that exit
+  non-zero. Pool generation is reachable only through `examples/`, not the CLI.
+- **`runs/` does not exist here.** `benchmarks/base_complexity/` does: generated
+  by `aud mincost` at code commit `07aa212`, committed in `cf6f18a`, read-only
+  on disk, content hash `a9eb16cc…` asserted by
+  `tests/base_complexity_artifact.rs`. The files are never overwritten —
+  `write_base_complexity_artifacts` errors if they exist, so regenerating means
+  deliberately removing them first, and the hash must come back identical.
+- **Bins are chosen but not in the config schema.** `pool::SELECTED_COMPLEXITY_BINS`
+  is `(12,13) / (14,15) / (16,17)`, decided at the §10.1 gate from
+  `cargo run --release --example bin_survey`. It is the single source of truth
+  until §8.6 writes a manifest; `configs/*.json` has no field for it yet
+  (`ExperimentConfig::from_json` rejects unknown fields), and
+  `docs/preregistration.md` records it at §22.5, not before.
 - **Candidate validity filters are partial.** `mine.rs` enforces arity bounds,
   all-parameters-used, positive net utility, and never re-learning a primitive.
   The spec's corpus-occurrence thresholds (≥3 distinct task solutions, ≥2
@@ -177,7 +235,9 @@ failure → `MineError`.
 | Module-level `//!` docs | The real design rationale. `mine.rs`, `enumerator.rs`, and `abstraction.rs` in particular explain *why*, not just what. Read them before changing those files. |
 | `docs/implementation_checklist.md` | The plan of record. Its numbered sections are what the spec and this file cross-reference — do not renumber. Ported to Rust; §2 (the Stitch spike) is retained only as history. |
 | `docs/experiment_contract.md` | The frozen conventions: truth-table encoding, operator interface, concept identity, operator order, pricing hash, seeds. Verified against the Rust code during the port and enforced by `tests/experiment_contract.rs`. |
-| `docs/preregistration.md` | Skeleton. Filled in at checklist §22.5, before the core run, never after. |
+| `docs/preregistration.md` | Skeleton. Filled in at checklist §22.5, before the core run, never after. Do not fill it in early — the bins decision lives in code until then. |
+| `to-do.md` | The ordered implementation plan, phased and numbered. Phase 0 is stale: the CLI exists and the base tables are generated. |
+| `README.md` | Project-level introduction — the question, the design, the policies. |
 
 The Python-era `docs/specification.md` was **not** ported: `Abstraction Under
 Drift.md` supersedes it. The two were diffed during the port and nothing of

@@ -407,6 +407,65 @@ pub enum MineError {
     Operator(#[from] OperatorError),
 }
 
+/// A structured task generator could not produce a target (specification §8.2).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum TaskGenError {
+    #[error(
+        "regime {regime} produced no acceptable target in {attempts} draws ({claimed} already claimed)"
+    )]
+    Exhausted {
+        regime: &'static str,
+        attempts: u32,
+        claimed: usize,
+    },
+
+    #[error("invalid complexity bins: {message}")]
+    InvalidBins { message: String },
+
+    #[error("base_mincost table must cover the whole universe: expected {expected}, got {got}")]
+    MincostTableSize { expected: usize, got: usize },
+}
+
+/// Task-pool generation or its audit failed (specification §8.2).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PoolError {
+    #[error("invalid pool configuration: {message}")]
+    InvalidConfig { message: String },
+
+    #[error("regime {regime} bin {bin} holds {got} targets, needs {required}, after {draws} draws")]
+    QuotaNotMet {
+        regime: &'static str,
+        bin: usize,
+        required: usize,
+        got: usize,
+        draws: u64,
+    },
+
+    #[error("regime {regime} failed the motif-recurrence check: {message}")]
+    MotifRecurrence {
+        regime: &'static str,
+        message: String,
+    },
+
+    #[error(
+        "regime {regime} accepted target {truth_table:#06x} with base cost {base_mincost}, which is in no bin"
+    )]
+    AcceptedTargetOutsideBins {
+        regime: &'static str,
+        truth_table: u16,
+        base_mincost: u32,
+    },
+
+    #[error("inspection record belongs to pool {got}, not {expected}")]
+    InspectionHashMismatch { expected: String, got: String },
+
+    #[error("pool {pool_content_hash} has not been inspected")]
+    MissingInspection { pool_content_hash: String },
+
+    #[error(transparent)]
+    Generation(#[from] TaskGenError),
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {

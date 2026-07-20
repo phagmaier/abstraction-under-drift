@@ -955,15 +955,33 @@ For each generated target:
 
 ## 10.1 Choose pilot bins
 
-- [ ] Inspect exact base-mincost distribution.
-- [ ] Inspect available target counts for P, S, T, and MIX.
-- [ ] Choose three contiguous bins:
-    - [ ] easy;
-    - [ ] middle;
-    - [ ] hard.
-- [ ] Ensure every structured regime has adequate targets in every bin.
+- [x] Inspect exact base-mincost distribution.
+- [x] Inspect available target counts for P, S, T, and MIX.
+- [x] Choose three contiguous bins:
+    - [x] easy;
+    - [x] middle;
+    - [x] hard.
+- [x] Ensure every structured regime has adequate targets in every bin.
 - [ ] Prefer matching exact cost values rather than only broad bins.
 - [ ] Record provisional boundaries in `configs/pilot.json`.
+
+**Recorded result (2026-07-20):** bins `easy (12,13)`, `middle (14,15)`,
+`hard (16,17)`, chosen at this stage gate from `examples/bin_survey.rs` over the
+frozen base-complexity tables. The weakest `(regime, bin)` cell is `T`'s hard bin
+at 4,173 reachable targets — twelve times the 340 a default pool requires. Full
+matrix and rationale are on `pool::SELECTED_COMPLEXITY_BINS`, which is the single
+source of truth until a manifest exists (§8.6).
+
+Two boxes stay open deliberately. Exact-cost matching *within* a bin is §10.2's
+per-block cost profile, not a property of the boundaries. And
+`ExperimentConfig::from_json` rejects unknown fields, so recording the boundaries
+in `configs/pilot.json` needs a schema field first — the constant is not a
+substitute for that, only for the interim.
+
+The survey also produced a design fact worth keeping: the threshold regime has no
+hard tail. `T` reaches no target above base cost 22 and nothing at all above 31,
+because majority is cheap in the base language. A harder bin would starve `T`
+rather than make the benchmark harder.
 
 
 ## 10.2 Match structured regimes
