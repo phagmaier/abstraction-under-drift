@@ -618,7 +618,10 @@ pub fn library_pricing_signature(operators: &[Operator]) -> String {
 }
 
 /// Minimal JSON string escaping, matching `json.dumps(..., ensure_ascii=False)`.
-fn json_string(s: &str) -> String {
+///
+/// Shared with [`crate::schemas`], whose canonical config serialization must use
+/// byte-identical escaping for its hashes to match the reference implementation.
+pub(crate) fn json_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {

@@ -100,6 +100,99 @@ pub enum AstError {
     Operator(#[from] OperatorError),
 }
 
+/// A reproducibility record or experiment config violated a field invariant
+/// (spec 1.3 / 1.4).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SchemaError {
+    #[error("code_commit must be a non-empty Git SHA")]
+    EmptyCodeCommit,
+
+    #[error("{field} must be a 64-character lowercase hexadecimal string, got {value:?}")]
+    InvalidHash { field: &'static str, value: String },
+
+    #[error("random_seeds must contain at least one seed")]
+    EmptyRandomSeeds,
+
+    #[error("{field} = {value} outside its legal range {min}..={}", match max { Some(m) => m.to_string(), None => "inf".to_owned() })]
+    FieldOutOfRange {
+        field: &'static str,
+        value: u32,
+        min: u32,
+        max: Option<u32>,
+    },
+}
+
+/// A reference-enumeration run was configured with inputs that violate the
+/// frozen search contract (checklist §6).
+///
+/// Every variant here is a *configuration* fault, surfaced by
+/// `ReferenceEnumerator::new` before any candidate is ranked.  Faults that arise
+/// mid-search are reported through
+/// [`StopStatus::InternalError`](crate::enumerator::StopStatus::InternalError)
+/// on a partial result instead, so the counters gathered so far survive.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum EnumeratorError {
+    #[error("enumeration-order version mismatch: expected {expected:?}, got {got:?}")]
+    EnumerationOrderVersionMismatch { expected: String, got: String },
+
+    #[error("max_language_cost must be at least 1")]
+    MaxLanguageCostTooSmall,
+
+    #[error("chunk_size must be positive")]
+    ChunkSizeNotPositive,
+
+    #[error("the frozen DSL requires variable_weight == 1, got {weight}")]
+    VariableWeightNotOne { weight: u32 },
+
+    #[error("cost-model id must be non-empty")]
+    EmptyCostModelId,
+
+    #[error("at least one variable is required")]
+    NoVariables,
+
+    #[error("variable indices must be unique")]
+    DuplicateVariableIndices,
+
+    #[error("variable indices must be in 0..{max}, got {index}")]
+    VariableIndexOutOfRange { index: u32, max: u32 },
+
+    #[error("operator concept ids must be unique")]
+    DuplicateConceptIds,
+
+    #[error("operator {concept_id:?} must have positive weight")]
+    NonPositiveOperatorWeight { concept_id: String },
+
+    #[error("operator {concept_id:?} has incomplete or noncanonical symmetry metadata")]
+    NoncanonicalSymmetry { concept_id: String },
+
+    #[error("invalid primitive operator metadata: {concept_id:?}")]
+    InvalidPrimitiveMetadata { concept_id: String },
+
+    #[error("learned operator {concept_id:?} has no abstraction definition")]
+    MissingAbstraction { concept_id: String },
+
+    #[error("arity mismatch for learned operator {concept_id:?}")]
+    LearnedArityMismatch { concept_id: String },
+
+    #[error("semantic mismatch for learned operator {concept_id:?}")]
+    LearnedSemanticMismatch { concept_id: String },
+
+    #[error("active learned operator {concept_id:?} has inactive dependencies: {missing:?}")]
+    InactiveDependencies {
+        concept_id: String,
+        missing: Vec<String>,
+    },
+
+    #[error("logical candidate rank exceeded the representable range")]
+    RankOverflow,
+
+    #[error(transparent)]
+    Ast(#[from] AstError),
+
+    #[error(transparent)]
+    Operator(#[from] OperatorError),
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {

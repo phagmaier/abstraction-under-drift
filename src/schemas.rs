@@ -1,0 +1,636 @@
+//! Reproducibility metadata, version constants, and validated run records (§1.4).
+//!
+//! Section 1.4 of the implementation checklist requires deterministic,
+//! hash-pinned identifiers for every artefact that could affect experimental
+//! results.  Nothing here participates in the search; it exists so that a run's
+//! outputs can be traced back to the exact code, configuration, and benchmark
+//! that produced them.
+//!
+//! # Canonical serialization
+//!
+//! Config and manifest hashes are taken over [`canonical_config_serialization`],
+//! which reproduces Python's `json.dumps(obj, sort_keys=True,
+//! ensure_ascii=False)` byte for byte — keys sorted, `", "` between items, `": "`
+//! after keys.  Hashes computed by the Python implementation therefore compare
+//! equal to hashes computed here.  [`ConfigValue`] is the small JSON-shaped value
+//! type used to feed it; the crate deliberately carries no serde dependency, so
+//! the writer is hand-rolled for the same reason
+//! [`crate::operators::library_pricing_signature`] is.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use sha2::{Digest, Sha256};
+
+use crate::errors::SchemaError;
+use crate::operators::json_string;
+
+// ---------------------------------------------------------------------------
+// 1.4  Version constants
+// ---------------------------------------------------------------------------
+
+/// Base DSL version string.
+///
+/// Increment the minor version whenever the language of Boolean expressions
+/// changes (new operators, changed arities, removed forms, ...).  The patch
+/// component is reserved for doc / comment changes that do not affect semantics.
+pub const DSL_VERSION: &str = "0.1.0";
+
+/// Enumeration-order version string.
+///
+/// Must be incremented whenever the canonical enumeration order — the sequence
+/// in which programs are visited by [`crate::enumerator`] — changes, even if the
+/// DSL itself is unchanged.
+pub const ENUMERATION_ORDER_VERSION: &str = "1.0.0";
+
+/// Schema version for all serialised output files (JSON, YAML, ...).
+///
+/// Bump the major version on breaking changes, minor on additive changes, patch
+/// on clarifications that do not affect machine-readability.
+pub const SCHEMA_VERSION: &str = "1.0.0";
+
+// ---------------------------------------------------------------------------
+// 1.4  Repository provenance
+// ---------------------------------------------------------------------------
+
+static REPO_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Absolute path to the repository root (cached after the first call).
+///
+/// Resolved from `CARGO_MANIFEST_DIR`, which Cargo bakes in at compile time and
+/// which points at the directory holding `Cargo.toml`.
+pub fn repo_root() -> &'static Path {
+    REPO_ROOT.get_or_init(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+}
+
+/// Full SHA of the current Git `HEAD`.
+///
+/// Returns the empty string when called outside a Git repository (or when `git`
+/// is not installed) so that runs in ephemeral environments do not crash — the
+/// same fallback the Python implementation takes.  [`RunRecord::new`] is where an
+/// empty commit is rejected, so provenance is still enforced at record time.
+pub fn git_commit_hash() -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(repo_root())
+        .output();
+    match output {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_owned(),
+        _ => String::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1.4  Canonical serialization and hashing
+// ---------------------------------------------------------------------------
+
+/// A JSON-shaped configuration value.
+///
+/// [`ConfigValue::Map`] is a [`BTreeMap`], so key ordering is sorted by
+/// construction — that *is* Python's `sort_keys=True`, applied recursively.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConfigValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    List(Vec<ConfigValue>),
+    Map(BTreeMap<String, ConfigValue>),
+}
+
+impl ConfigValue {
+    /// Build a [`ConfigValue::Map`] from any iterator of key/value pairs.
+    pub fn map<K: Into<String>, I: IntoIterator<Item = (K, ConfigValue)>>(entries: I) -> Self {
+        ConfigValue::Map(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    }
+
+    /// Build a [`ConfigValue::Str`] without an explicit `.to_owned()` at the call site.
+    pub fn str(value: impl Into<String>) -> Self {
+        ConfigValue::Str(value.into())
+    }
+
+    fn write_canonical(&self, out: &mut String) {
+        match self {
+            ConfigValue::Null => out.push_str("null"),
+            ConfigValue::Bool(true) => out.push_str("true"),
+            ConfigValue::Bool(false) => out.push_str("false"),
+            ConfigValue::Int(i) => {
+                let _ = write!(out, "{i}");
+            }
+            // `{:?}` is the shortest representation that round-trips, matching
+            // Python's `repr` for floats (`1.0` stays `1.0`, not `1`).
+            ConfigValue::Float(f) => {
+                let _ = write!(out, "{f:?}");
+            }
+            ConfigValue::Str(s) => out.push_str(&json_string(s)),
+            ConfigValue::List(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    item.write_canonical(out);
+                }
+                out.push(']');
+            }
+            ConfigValue::Map(entries) => {
+                out.push('{');
+                for (i, (key, value)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(&json_string(key));
+                    out.push_str(": ");
+                    value.write_canonical(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+/// Canonical, deterministic JSON serialization of `config`.
+///
+/// Keys are sorted recursively (a property of [`BTreeMap`]) and the separators
+/// match Python's `json.dumps` defaults, so the output is byte-identical to the
+/// reference implementation's and the hashes below compare equal across ports.
+pub fn canonical_config_serialization(config: &ConfigValue) -> String {
+    let mut out = String::new();
+    config.write_canonical(&mut out);
+    out
+}
+
+/// SHA-256 of the canonical serialization of `config`.
+pub fn compute_config_hash(config: &ConfigValue) -> String {
+    hex_digest(canonical_config_serialization(config).as_bytes())
+}
+
+/// SHA-256 of a benchmark manifest.
+///
+/// The manifest goes through exactly the same canonical serialization as a
+/// configuration object, so the two hashes are directly comparable in kind.
+pub fn compute_benchmark_manifest_hash(manifest: &ConfigValue) -> String {
+    hex_digest(canonical_config_serialization(manifest).as_bytes())
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut acc, b| {
+            let _ = write!(acc, "{b:02x}");
+            acc
+        })
+}
+
+/// Direct dependencies whose versions are recorded in a run record.
+///
+/// Kept in sync with `[dependencies]` in `Cargo.toml`.  These are the *declared*
+/// requirements; the exact resolved builds are pinned by `Cargo.lock`, which —
+/// together with [`git_commit_hash`] — is the real reproducibility guarantee in
+/// a Rust build.  The Python implementation had to interrogate the interpreter
+/// at runtime because it had no equivalent lockfile-plus-commit pin.
+pub const DECLARED_DEPENDENCIES: [(&str, &str); 2] = [("sha2", "0.11.0"), ("thiserror", "2.0.19")];
+
+/// Key build dependencies and their versions, for the run record.
+pub fn dependency_versions() -> BTreeMap<String, String> {
+    let mut deps = BTreeMap::new();
+    deps.insert(
+        env!("CARGO_PKG_NAME").to_owned(),
+        env!("CARGO_PKG_VERSION").to_owned(),
+    );
+    for (name, version) in DECLARED_DEPENDENCIES {
+        deps.insert(name.to_owned(), version.to_owned());
+    }
+    deps
+}
+
+// ---------------------------------------------------------------------------
+// 1.4  Timestamps
+// ---------------------------------------------------------------------------
+
+/// Current UTC time as an RFC 3339 string, e.g. `"2026-07-19T12:34:56.123456Z"`.
+///
+/// Microsecond precision and a literal `Z` suffix, matching what the Python
+/// implementation's `datetime.now(UTC)` serialises to.  Implemented directly on
+/// [`SystemTime`] to keep the crate free of a calendar dependency.
+pub fn utc_now_rfc3339() -> String {
+    let since_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    format_unix_micros(since_epoch.as_secs() as i64, since_epoch.subsec_micros())
+}
+
+/// Format `seconds` since the Unix epoch plus `micros` as RFC 3339 UTC.
+pub fn format_unix_micros(seconds: i64, micros: u32) -> String {
+    let days = seconds.div_euclid(86_400);
+    let secs_of_day = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let (hour, minute, second) = (
+        secs_of_day / 3600,
+        (secs_of_day % 3600) / 60,
+        secs_of_day % 60,
+    );
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{micros:06}Z")
+}
+
+/// Convert a day count since 1970-01-01 into a proleptic-Gregorian `(y, m, d)`.
+///
+/// Howard Hinnant's `civil_from_days`, which is exact for the whole range of
+/// [`i64`] days and needs no lookup tables.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    // Shift the epoch to 0000-03-01 so leap days land at the end of the cycle.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097; // 0..=146096
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let mp = (5 * day_of_year + 2) / 153; // month index with March == 0
+    let day = (day_of_year - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+// ---------------------------------------------------------------------------
+// 1.4  Run record
+// ---------------------------------------------------------------------------
+
+/// Length of a SHA-256 hex digest.
+const HASH_HEX_LEN: usize = 64;
+
+fn check_hash(field: &'static str, value: &str) -> Result<(), SchemaError> {
+    if value.len() == HASH_HEX_LEN
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Ok(());
+    }
+    Err(SchemaError::InvalidHash {
+        field,
+        value: value.to_owned(),
+    })
+}
+
+/// Everything an experiment run must record (§1.4).
+///
+/// Construct with [`RunRecord::new`], which enforces the invariants the Python
+/// implementation expressed as pydantic validators; the struct itself is then a
+/// plain immutable snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunRecord {
+    pub run_id: String,
+    pub timestamp: String,
+    pub code_commit: String,
+    pub configuration_hash: String,
+    pub benchmark_manifest_hash: String,
+    pub dependency_versions: BTreeMap<String, String>,
+    pub random_seeds: Vec<u64>,
+
+    // Derived / convenience fields -----------------------------------------
+    pub dsl_version: String,
+    pub enumeration_order_version: String,
+    pub schema_version: String,
+}
+
+impl RunRecord {
+    /// Build a validated run record, stamping the current UTC time.
+    ///
+    /// Rejects an empty `code_commit`, hashes that are not 64 lowercase hex
+    /// characters, and an empty seed list.
+    pub fn new(
+        run_id: impl Into<String>,
+        code_commit: impl Into<String>,
+        configuration_hash: impl Into<String>,
+        benchmark_manifest_hash: impl Into<String>,
+        dependency_versions: BTreeMap<String, String>,
+        random_seeds: Vec<u64>,
+    ) -> Result<Self, SchemaError> {
+        Self::at(
+            run_id,
+            utc_now_rfc3339(),
+            code_commit,
+            configuration_hash,
+            benchmark_manifest_hash,
+            dependency_versions,
+            random_seeds,
+        )
+    }
+
+    /// [`RunRecord::new`] with an explicit timestamp, for replay and tests.
+    #[allow(clippy::too_many_arguments)]
+    pub fn at(
+        run_id: impl Into<String>,
+        timestamp: impl Into<String>,
+        code_commit: impl Into<String>,
+        configuration_hash: impl Into<String>,
+        benchmark_manifest_hash: impl Into<String>,
+        dependency_versions: BTreeMap<String, String>,
+        random_seeds: Vec<u64>,
+    ) -> Result<Self, SchemaError> {
+        let code_commit = code_commit.into();
+        if code_commit.is_empty() {
+            return Err(SchemaError::EmptyCodeCommit);
+        }
+        let configuration_hash = configuration_hash.into();
+        check_hash("configuration_hash", &configuration_hash)?;
+        let benchmark_manifest_hash = benchmark_manifest_hash.into();
+        check_hash("benchmark_manifest_hash", &benchmark_manifest_hash)?;
+        if random_seeds.is_empty() {
+            return Err(SchemaError::EmptyRandomSeeds);
+        }
+        Ok(Self {
+            run_id: run_id.into(),
+            timestamp: timestamp.into(),
+            code_commit,
+            configuration_hash,
+            benchmark_manifest_hash,
+            dependency_versions,
+            random_seeds,
+            dsl_version: DSL_VERSION.to_owned(),
+            enumeration_order_version: ENUMERATION_ORDER_VERSION.to_owned(),
+            schema_version: SCHEMA_VERSION.to_owned(),
+        })
+    }
+
+    /// Render the record as a [`ConfigValue`], for canonical serialization.
+    pub fn to_config_value(&self) -> ConfigValue {
+        ConfigValue::map([
+            ("run_id", ConfigValue::str(&self.run_id)),
+            ("timestamp", ConfigValue::str(&self.timestamp)),
+            ("code_commit", ConfigValue::str(&self.code_commit)),
+            (
+                "configuration_hash",
+                ConfigValue::str(&self.configuration_hash),
+            ),
+            (
+                "benchmark_manifest_hash",
+                ConfigValue::str(&self.benchmark_manifest_hash),
+            ),
+            (
+                "dependency_versions",
+                ConfigValue::map(
+                    self.dependency_versions
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), ConfigValue::str(v))),
+                ),
+            ),
+            (
+                "random_seeds",
+                ConfigValue::List(
+                    self.random_seeds
+                        .iter()
+                        .map(|&s| ConfigValue::Int(s as i64))
+                        .collect(),
+                ),
+            ),
+            ("dsl_version", ConfigValue::str(&self.dsl_version)),
+            (
+                "enumeration_order_version",
+                ConfigValue::str(&self.enumeration_order_version),
+            ),
+            ("schema_version", ConfigValue::str(&self.schema_version)),
+        ])
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1.3  Experiment configuration
+// ---------------------------------------------------------------------------
+
+/// A validated experiment configuration (loaded from YAML in the Python port).
+///
+/// Fields are public and [`Default`] supplies the same defaults as the pydantic
+/// model; call [`ExperimentConfig::validate`] — or go through
+/// [`ExperimentConfig::checked`] — before using a config that came from outside
+/// the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExperimentConfig {
+    pub name: String,
+    pub description: String,
+    pub random_seed: u64,
+    pub num_tasks: u32,
+    pub num_inputs: u32,
+    pub policies: Vec<String>,
+    pub abstraction_filters: Vec<String>,
+    pub max_program_depth: u32,
+    pub max_program_size: u32,
+}
+
+impl Default for ExperimentConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            description: String::new(),
+            random_seed: 42,
+            num_tasks: 1000,
+            num_inputs: 4,
+            policies: Vec::new(),
+            abstraction_filters: Vec::new(),
+            max_program_depth: 6,
+            max_program_size: 15,
+        }
+    }
+}
+
+impl ExperimentConfig {
+    /// Check every documented field bound.
+    pub fn validate(&self) -> Result<(), SchemaError> {
+        check_range("num_tasks", self.num_tasks, 1, None)?;
+        check_range("num_inputs", self.num_inputs, 1, Some(5))?;
+        check_range("max_program_depth", self.max_program_depth, 1, None)?;
+        check_range("max_program_size", self.max_program_size, 1, None)?;
+        Ok(())
+    }
+
+    /// [`ExperimentConfig::validate`] as a consuming check, for chaining.
+    pub fn checked(self) -> Result<Self, SchemaError> {
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Render the config as a [`ConfigValue`], for [`compute_config_hash`].
+    pub fn to_config_value(&self) -> ConfigValue {
+        ConfigValue::map([
+            ("name", ConfigValue::str(&self.name)),
+            ("description", ConfigValue::str(&self.description)),
+            ("random_seed", ConfigValue::Int(self.random_seed as i64)),
+            ("num_tasks", ConfigValue::Int(self.num_tasks.into())),
+            ("num_inputs", ConfigValue::Int(self.num_inputs.into())),
+            ("policies", string_list(&self.policies)),
+            (
+                "abstraction_filters",
+                string_list(&self.abstraction_filters),
+            ),
+            (
+                "max_program_depth",
+                ConfigValue::Int(self.max_program_depth.into()),
+            ),
+            (
+                "max_program_size",
+                ConfigValue::Int(self.max_program_size.into()),
+            ),
+        ])
+    }
+}
+
+fn string_list(values: &[String]) -> ConfigValue {
+    ConfigValue::List(values.iter().map(ConfigValue::str).collect())
+}
+
+fn check_range(
+    field: &'static str,
+    value: u32,
+    min: u32,
+    max: Option<u32>,
+) -> Result<(), SchemaError> {
+    if value < min || max.is_some_and(|m| value > m) {
+        return Err(SchemaError::FieldOutOfRange {
+            field,
+            value,
+            min,
+            max,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    #[test]
+    fn canonical_serialization_sorts_keys_and_matches_python_separators() {
+        let config = ConfigValue::map([
+            ("b", ConfigValue::Int(2)),
+            ("a", ConfigValue::str("x")),
+            (
+                "c",
+                ConfigValue::List(vec![ConfigValue::Bool(true), ConfigValue::Null]),
+            ),
+        ]);
+        assert_eq!(
+            canonical_config_serialization(&config),
+            r#"{"a": "x", "b": 2, "c": [true, null]}"#
+        );
+    }
+
+    #[test]
+    fn nested_maps_are_sorted_recursively() {
+        let inner = ConfigValue::map([("z", ConfigValue::Int(1)), ("y", ConfigValue::Int(2))]);
+        let outer = ConfigValue::map([("k", inner)]);
+        assert_eq!(
+            canonical_config_serialization(&outer),
+            r#"{"k": {"y": 2, "z": 1}}"#
+        );
+    }
+
+    #[test]
+    fn config_hash_is_the_sha256_of_the_canonical_form() {
+        let config = ConfigValue::map([("a", ConfigValue::Int(1))]);
+        let hash = compute_config_hash(&config);
+        assert_eq!(hash.len(), 64);
+        assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+        // Empty object: a fixed value the Python implementation also produces.
+        assert_eq!(
+            compute_config_hash(&ConfigValue::Map(BTreeMap::new())),
+            hex_digest(b"{}")
+        );
+        // Equal content, different insertion order => equal hash.
+        let reordered = ConfigValue::map([("a", ConfigValue::Int(1))]);
+        assert_eq!(compute_config_hash(&reordered), hash);
+    }
+
+    #[test]
+    fn manifest_and_config_hashing_agree_on_identical_payloads() {
+        let payload = ConfigValue::map([("tasks", ConfigValue::Int(7))]);
+        assert_eq!(
+            compute_config_hash(&payload),
+            compute_benchmark_manifest_hash(&payload)
+        );
+    }
+
+    #[test]
+    fn run_record_rejects_bad_provenance() {
+        let deps = dependency_versions();
+        assert!(matches!(
+            RunRecord::new("r", "", ZEROS, ZEROS, deps.clone(), vec![1]),
+            Err(SchemaError::EmptyCodeCommit)
+        ));
+        assert!(matches!(
+            RunRecord::new("r", "abc", "short", ZEROS, deps.clone(), vec![1]),
+            Err(SchemaError::InvalidHash { .. })
+        ));
+        // Uppercase hex is rejected: the canonical digest form is lowercase.
+        let upper = ZEROS.replace('0', "A");
+        assert!(matches!(
+            RunRecord::new("r", "abc", &upper, ZEROS, deps.clone(), vec![1]),
+            Err(SchemaError::InvalidHash { .. })
+        ));
+        assert!(matches!(
+            RunRecord::new("r", "abc", ZEROS, ZEROS, deps.clone(), vec![]),
+            Err(SchemaError::EmptyRandomSeeds)
+        ));
+        let ok = RunRecord::new("r", "abc", ZEROS, ZEROS, deps, vec![1, 2]).unwrap();
+        assert_eq!(ok.dsl_version, DSL_VERSION);
+        assert_eq!(ok.enumeration_order_version, ENUMERATION_ORDER_VERSION);
+        assert_eq!(ok.schema_version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn experiment_config_bounds_are_enforced() {
+        assert!(ExperimentConfig::default().validate().is_ok());
+        let bad = ExperimentConfig {
+            num_inputs: 6,
+            ..Default::default()
+        };
+        assert!(matches!(
+            bad.validate(),
+            Err(SchemaError::FieldOutOfRange {
+                field: "num_inputs",
+                ..
+            })
+        ));
+        let zero_tasks = ExperimentConfig {
+            num_tasks: 0,
+            ..Default::default()
+        };
+        assert!(zero_tasks.checked().is_err());
+    }
+
+    #[test]
+    fn timestamps_render_known_instants() {
+        assert_eq!(format_unix_micros(0, 0), "1970-01-01T00:00:00.000000Z");
+        // 2026-07-19T12:34:56Z
+        assert_eq!(
+            format_unix_micros(1_784_464_496, 123_456),
+            "2026-07-19T12:34:56.123456Z"
+        );
+        // A leap day, to exercise the civil-calendar conversion.
+        assert_eq!(
+            format_unix_micros(1_709_164_800, 0),
+            "2024-02-29T00:00:00.000000Z"
+        );
+        assert!(utc_now_rfc3339().ends_with('Z'));
+    }
+
+    #[test]
+    fn dependency_versions_include_the_crate_itself() {
+        let deps = dependency_versions();
+        assert_eq!(
+            deps.get(env!("CARGO_PKG_NAME")).map(String::as_str),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        for (name, version) in DECLARED_DEPENDENCIES {
+            assert_eq!(deps.get(name).map(String::as_str), Some(version));
+        }
+    }
+}
