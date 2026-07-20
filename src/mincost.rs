@@ -603,9 +603,15 @@ pub fn run_cli(options: &CliOptions) -> Result<BaseComplexityArtifactPaths, Minc
     }
     let (tables, audit) = compute_base_complexity(options.sample_size)?;
     let paths = write_base_complexity_artifacts(&tables, &audit, &options.output_directory)?;
+    let audit_path =
+        write_base_complexity_audit_report(&tables, &audit, &options.output_directory)?;
     println!(
         "Wrote read-only exact base tables: {}",
         paths.table_path.display()
+    );
+    println!(
+        "Wrote read-only base-complexity audit: {}",
+        audit_path.display()
     );
     println!(
         "Wrote minimal-cost histogram: {}",
