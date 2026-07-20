@@ -2,6 +2,7 @@
 
 pub mod abstraction;
 pub mod ast;
+pub mod benchmark;
 pub mod enumerator;
 pub mod errors;
 pub mod mincost;

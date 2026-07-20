@@ -466,6 +466,65 @@ pub enum PoolError {
     Generation(#[from] TaskGenError),
 }
 
+/// Benchmark-manifest construction, validation, or immutable persistence failed (§8.3–§8.6).
+///
+/// The manifest is a scientific input rather than a convenient cache, so this
+/// type treats mismatched hashes, malformed rows, and attempted overwrites as
+/// hard failures instead of silently regenerating or repairing an artifact.
+#[derive(Debug, Error)]
+pub enum BenchmarkError {
+    #[error("invalid benchmark configuration: {message}")]
+    InvalidConfig { message: String },
+
+    #[error("benchmark pool and audit disagree: {message}")]
+    AuditMismatch { message: String },
+
+    #[error(
+        "cannot exactly match base cost {cost} across every regime: need {needed}, have {available}"
+    )]
+    InsufficientMatchedCost {
+        cost: u32,
+        needed: usize,
+        available: usize,
+    },
+
+    #[error(
+        "RANDOM control lacks {needed} eligible targets at base cost {cost}; only {available} remain"
+    )]
+    InsufficientRandomTargets {
+        cost: u32,
+        needed: usize,
+        available: usize,
+    },
+
+    #[error("benchmark manifest artifacts already exist: {path}")]
+    ArtifactExists { path: String },
+
+    #[error("unsupported benchmark manifest schema")]
+    UnsupportedSchema,
+
+    #[error("benchmark manifest hash mismatch")]
+    ManifestHashMismatch,
+
+    #[error("benchmark manifest field {field:?} is missing or has the wrong type")]
+    MalformedField { field: &'static str },
+
+    #[error("benchmark manifest invariant failed: {message}")]
+    InvalidManifest { message: String },
+
+    #[error(transparent)]
+    Json(#[from] JsonError),
+
+    #[error(transparent)]
+    Pool(#[from] PoolError),
+
+    #[error(transparent)]
+    TaskGen(#[from] TaskGenError),
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {
