@@ -141,9 +141,9 @@ pub const fn index_for_assignment(x0: u8, x1: u8, x2: u8, x3: u8) -> u32 {
 
 /// Return the truth table for variable `x{var_index}` (`0..3`).
 pub fn variable(var_index: u32) -> Result<TruthTable, IndexError> {
-    VARS.get(var_index as usize).copied().ok_or_else(|| {
-        IndexError::out_of_bounds("variable index", var_index, NUM_INPUTS - 1)
-    })
+    VARS.get(var_index as usize)
+        .copied()
+        .ok_or_else(|| IndexError::out_of_bounds("variable index", var_index, NUM_INPUTS - 1))
 }
 
 // ---------------------------------------------------------------------------
@@ -206,11 +206,7 @@ pub const fn tt_xor(a: TruthTable, b: TruthTable) -> TruthTable {
 ///
 /// Argument order is FROZEN as `MUX(select, if_true, if_false)`: where `select`
 /// is 1 the result is `if_true`, otherwise `if_false`.
-pub const fn tt_mux(
-    select: TruthTable,
-    if_true: TruthTable,
-    if_false: TruthTable,
-) -> TruthTable {
+pub const fn tt_mux(select: TruthTable, if_true: TruthTable, if_false: TruthTable) -> TruthTable {
     tt_or(tt_and(select, if_true), tt_and(tt_not(select), if_false))
 }
 
@@ -312,7 +308,10 @@ mod tests {
 
     #[test]
     fn diagnostic_operators_match_their_definitions() {
-        assert_eq!(tt_xor(X0, X1), truth_table_from_function(|a, b, _, _| a != b));
+        assert_eq!(
+            tt_xor(X0, X1),
+            truth_table_from_function(|a, b, _, _| a != b)
+        );
         assert_eq!(
             tt_mux(X0, X1, X2),
             truth_table_from_function(|s, t, f, _| if s != 0 { t != 0 } else { f != 0 })
