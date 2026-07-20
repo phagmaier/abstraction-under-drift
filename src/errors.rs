@@ -102,7 +102,11 @@ pub enum AstError {
 
 /// A reproducibility record or experiment config violated a field invariant
 /// (spec 1.3 / 1.4).
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+///
+/// Not `Eq`: [`SchemaError::LambdaOutOfRange`] carries the offending `f64`, and
+/// reporting the value the user actually wrote is worth more than a trait bound
+/// nothing in the crate uses.
+#[derive(Debug, Clone, PartialEq, Error)]
 pub enum SchemaError {
     #[error("code_commit must be a non-empty Git SHA")]
     EmptyCodeCommit,
@@ -120,6 +124,33 @@ pub enum SchemaError {
         min: u32,
         max: Option<u32>,
     },
+
+    #[error("cost_model_lambda = {value} outside its legal range 0.0..=1.0")]
+    LambdaOutOfRange { value: f64 },
+
+    #[error("policies must name at least one condition")]
+    EmptyPolicies,
+
+    #[error(
+        "unknown policy {name:?}; expected one of \
+         FLAT, ORACLE, FROZEN-C, APPEND-C, HISTORY-C, WINDOW-C, REPLAY-C"
+    )]
+    UnknownPolicy { name: String },
+
+    #[error("policy {name} listed more than once")]
+    DuplicatePolicy { name: &'static str },
+
+    #[error("unknown configuration field {field:?}")]
+    UnknownField { field: String },
+
+    #[error("configuration field {field:?} must be a {expected}")]
+    MalformedField {
+        field: &'static str,
+        expected: &'static str,
+    },
+
+    #[error(transparent)]
+    Json(#[from] JsonError),
 }
 
 /// A reference-enumeration run was configured with inputs that violate the

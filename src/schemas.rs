@@ -701,22 +701,121 @@ impl RunRecord {
 // 1.3  Experiment configuration
 // ---------------------------------------------------------------------------
 
-/// A validated experiment configuration (loaded from YAML in the Python port).
+/// One of the seven core library-maintenance conditions (spec §10).
 ///
-/// Fields are public and [`Default`] supplies the same defaults as the pydantic
-/// model; call [`ExperimentConfig::validate`] — or go through
-/// [`ExperimentConfig::checked`] — before using a config that came from outside
-/// the program.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A typed enum rather than a string, because the Python-era config files used a
+/// different naming scheme (`primitive`, `frozen`, `accumulate`, `reselect`,
+/// `recent_window`, `recent_replay`) and those names must not survive into a run
+/// record: a config naming a policy that no longer exists has to fail loudly at
+/// load time, not silently price the wrong condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Policy {
+    /// Base DSL forever; the fixed-representation control.
+    Flat,
+    /// Handcrafted regime-aware library; a diagnostic, not a learner.
+    Oracle,
+    /// Learn during the first P block, then freeze permanently.
+    FrozenC,
+    /// Append at most `append_per_checkpoint` concepts, never remove.
+    AppendC,
+    /// Rebuild a bounded library from all solved history each checkpoint.
+    HistoryC,
+    /// Rebuild from the most recent `window` attempted tasks only.
+    WindowC,
+    /// Recent window plus a `replay_reservoir` of older solutions.
+    ReplayC,
+}
+
+impl Policy {
+    /// Every policy, in the order the spec introduces them.
+    pub const ALL: [Policy; 7] = [
+        Policy::Flat,
+        Policy::Oracle,
+        Policy::FrozenC,
+        Policy::AppendC,
+        Policy::HistoryC,
+        Policy::WindowC,
+        Policy::ReplayC,
+    ];
+
+    /// The spec's name for this policy — the only spelling accepted in a config.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Policy::Flat => "FLAT",
+            Policy::Oracle => "ORACLE",
+            Policy::FrozenC => "FROZEN-C",
+            Policy::AppendC => "APPEND-C",
+            Policy::HistoryC => "HISTORY-C",
+            Policy::WindowC => "WINDOW-C",
+            Policy::ReplayC => "REPLAY-C",
+        }
+    }
+
+    /// Parse a policy name, rejecting anything not in [`Policy::ALL`].
+    pub fn from_name(name: &str) -> Result<Self, SchemaError> {
+        Policy::ALL
+            .into_iter()
+            .find(|policy| policy.name() == name)
+            .ok_or_else(|| SchemaError::UnknownPolicy {
+                name: name.to_owned(),
+            })
+    }
+}
+
+/// A validated experiment configuration (§1.3), loaded from JSON.
+///
+/// JSON, not YAML: [`parse_json`] already exists, and a YAML parser would be a
+/// third dependency bought for nothing (spec §14.1).
+///
+/// Fields are public and [`Default`] supplies the pilot-scale defaults; call
+/// [`ExperimentConfig::validate`] — or go through [`ExperimentConfig::checked`]
+/// or [`ExperimentConfig::from_json`] — before using a config that came from
+/// outside the program.
+///
+/// Every field here enters [`ExperimentConfig::to_config_value`] and therefore
+/// the configuration hash. That is the invariant to preserve when adding one: a
+/// parameter that changes what a run does but sits outside the hash is a
+/// reproducibility hole, because two different runs would then claim the same
+/// provenance.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExperimentConfig {
     pub name: String,
     pub description: String,
+
+    /// Master seed. Per-subsystem streams derive from it (see [`crate::rng`]);
+    /// nothing draws from this value directly.
     pub random_seed: u64,
     pub num_tasks: u32,
     pub num_inputs: u32,
-    pub policies: Vec<String>,
+    pub policies: Vec<Policy>,
     pub abstraction_filters: Vec<String>,
+
+    /// `B` — maximum logical candidate rank allowed for one task search (§5.6).
+    ///
+    /// Provisional until §11.5 calibrates it against the base language and §22.3
+    /// freezes it. It is not a tuning knob: one `B` for every policy.
+    pub budget: u64,
+    /// `K` — attempted tasks between library checkpoints (§10, §11).
+    pub checkpoint_size: u32,
+    /// `N` — maximum active learned abstractions (§10).
+    pub library_bound: u32,
+    /// `W` — recent-window length in attempted tasks, for WINDOW-C and REPLAY-C.
+    pub window: u32,
+    /// `R` — REPLAY-C's reservoir size of older solved tasks.
+    pub replay_reservoir: u32,
+    /// `M` — abstractions APPEND-C may append per checkpoint.
+    pub append_per_checkpoint: u32,
+    /// Independent streams; the stream is the unit of replication (§13.1).
+    pub num_streams: u32,
+    /// λ — definition-size penalty on learned-operator weight (§5.2).
+    ///
+    /// `0.0` is the primary experiment (every call costs one node);
+    /// `{0.25, 0.5, 1.0}` are the robustness settings.
+    pub cost_model_lambda: f64,
+
+    /// Depth cap on hidden generator programs (§9.1).
     pub max_program_depth: u32,
+    /// Size cap on hidden generator programs (§9.1).
     pub max_program_size: u32,
 }
 
@@ -728,8 +827,18 @@ impl Default for ExperimentConfig {
             random_seed: 42,
             num_tasks: 1000,
             num_inputs: 4,
-            policies: Vec::new(),
+            // All seven conditions: a config that names no policy runs nothing,
+            // and a partial default would quietly drop a condition from a run.
+            policies: Policy::ALL.to_vec(),
             abstraction_filters: Vec::new(),
+            budget: 100_000,
+            checkpoint_size: 25,
+            library_bound: 8,
+            window: 100,
+            replay_reservoir: 50,
+            append_per_checkpoint: 1,
+            num_streams: 12,
+            cost_model_lambda: 0.0,
             max_program_depth: 6,
             max_program_size: 15,
         }
@@ -743,6 +852,39 @@ impl ExperimentConfig {
         check_range("num_inputs", self.num_inputs, 1, Some(5))?;
         check_range("max_program_depth", self.max_program_depth, 1, None)?;
         check_range("max_program_size", self.max_program_size, 1, None)?;
+
+        if self.policies.is_empty() {
+            return Err(SchemaError::EmptyPolicies);
+        }
+        for (i, policy) in self.policies.iter().enumerate() {
+            if self.policies[..i].contains(policy) {
+                return Err(SchemaError::DuplicatePolicy {
+                    name: policy.name(),
+                });
+            }
+        }
+
+        if self.budget == 0 {
+            return Err(SchemaError::FieldOutOfRange {
+                field: "budget",
+                value: 0,
+                min: 1,
+                max: None,
+            });
+        }
+        check_range("checkpoint_size", self.checkpoint_size, 1, None)?;
+        check_range("library_bound", self.library_bound, 1, None)?;
+        check_range("window", self.window, 1, None)?;
+        // `replay_reservoir` may be zero: R = 0 degrades REPLAY-C to WINDOW-C,
+        // which is a legitimate §30.5 sensitivity point.
+        check_range("append_per_checkpoint", self.append_per_checkpoint, 1, None)?;
+        check_range("num_streams", self.num_streams, 1, None)?;
+
+        if !self.cost_model_lambda.is_finite() || !(0.0..=1.0).contains(&self.cost_model_lambda) {
+            return Err(SchemaError::LambdaOutOfRange {
+                value: self.cost_model_lambda,
+            });
+        }
         Ok(())
     }
 
@@ -752,7 +894,119 @@ impl ExperimentConfig {
         Ok(self)
     }
 
+    /// Parse and validate a config from JSON text.
+    ///
+    /// Unknown keys are rejected rather than ignored: a typo'd or stale field
+    /// (`policy` for `policies`, a Python-era name) would otherwise be silently
+    /// dropped and the run would proceed under defaults it never asked for.
+    pub fn from_json(text: &str) -> Result<Self, SchemaError> {
+        Self::from_config_value(&parse_json(text)?)
+    }
+
+    /// Build a config from an already-parsed [`ConfigValue`] map.
+    pub fn from_config_value(value: &ConfigValue) -> Result<Self, SchemaError> {
+        let map = value.as_map().ok_or(SchemaError::MalformedField {
+            field: "<root>",
+            expected: "object",
+        })?;
+
+        let defaults = Self::default();
+        let known = [
+            "name",
+            "description",
+            "random_seed",
+            "num_tasks",
+            "num_inputs",
+            "policies",
+            "abstraction_filters",
+            "budget",
+            "checkpoint_size",
+            "library_bound",
+            "window",
+            "replay_reservoir",
+            "append_per_checkpoint",
+            "num_streams",
+            "cost_model_lambda",
+            "max_program_depth",
+            "max_program_size",
+        ];
+        for key in map.keys() {
+            if !known.contains(&key.as_str()) {
+                return Err(SchemaError::UnknownField { field: key.clone() });
+            }
+        }
+
+        let policies = match map.get("policies") {
+            None => defaults.policies,
+            Some(value) => {
+                let items = value.as_list().ok_or(SchemaError::MalformedField {
+                    field: "policies",
+                    expected: "list of policy names",
+                })?;
+                items
+                    .iter()
+                    .map(|item| {
+                        item.as_str()
+                            .ok_or(SchemaError::MalformedField {
+                                field: "policies",
+                                expected: "list of policy names",
+                            })
+                            .and_then(Policy::from_name)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+        };
+
+        let filters = match map.get("abstraction_filters") {
+            None => defaults.abstraction_filters,
+            Some(value) => {
+                let items = value.as_list().ok_or(SchemaError::MalformedField {
+                    field: "abstraction_filters",
+                    expected: "list of strings",
+                })?;
+                items
+                    .iter()
+                    .map(|item| {
+                        item.as_str().map(str::to_owned).ok_or({
+                            SchemaError::MalformedField {
+                                field: "abstraction_filters",
+                                expected: "list of strings",
+                            }
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+        };
+
+        Self {
+            name: get_str(map, "name", &defaults.name)?,
+            description: get_str(map, "description", &defaults.description)?,
+            random_seed: get_u64(map, "random_seed", defaults.random_seed)?,
+            num_tasks: get_u32(map, "num_tasks", defaults.num_tasks)?,
+            num_inputs: get_u32(map, "num_inputs", defaults.num_inputs)?,
+            policies,
+            abstraction_filters: filters,
+            budget: get_u64(map, "budget", defaults.budget)?,
+            checkpoint_size: get_u32(map, "checkpoint_size", defaults.checkpoint_size)?,
+            library_bound: get_u32(map, "library_bound", defaults.library_bound)?,
+            window: get_u32(map, "window", defaults.window)?,
+            replay_reservoir: get_u32(map, "replay_reservoir", defaults.replay_reservoir)?,
+            append_per_checkpoint: get_u32(
+                map,
+                "append_per_checkpoint",
+                defaults.append_per_checkpoint,
+            )?,
+            num_streams: get_u32(map, "num_streams", defaults.num_streams)?,
+            cost_model_lambda: get_f64(map, "cost_model_lambda", defaults.cost_model_lambda)?,
+            max_program_depth: get_u32(map, "max_program_depth", defaults.max_program_depth)?,
+            max_program_size: get_u32(map, "max_program_size", defaults.max_program_size)?,
+        }
+        .checked()
+    }
+
     /// Render the config as a [`ConfigValue`], for [`compute_config_hash`].
+    ///
+    /// Every field, so that the hash covers everything that can change a run.
     pub fn to_config_value(&self) -> ConfigValue {
         ConfigValue::map([
             ("name", ConfigValue::str(&self.name)),
@@ -760,10 +1014,38 @@ impl ExperimentConfig {
             ("random_seed", ConfigValue::Int(self.random_seed as i64)),
             ("num_tasks", ConfigValue::Int(self.num_tasks.into())),
             ("num_inputs", ConfigValue::Int(self.num_inputs.into())),
-            ("policies", string_list(&self.policies)),
+            (
+                "policies",
+                ConfigValue::List(
+                    self.policies
+                        .iter()
+                        .map(|policy| ConfigValue::str(policy.name()))
+                        .collect(),
+                ),
+            ),
             (
                 "abstraction_filters",
                 string_list(&self.abstraction_filters),
+            ),
+            ("budget", ConfigValue::Int(self.budget as i64)),
+            (
+                "checkpoint_size",
+                ConfigValue::Int(self.checkpoint_size.into()),
+            ),
+            ("library_bound", ConfigValue::Int(self.library_bound.into())),
+            ("window", ConfigValue::Int(self.window.into())),
+            (
+                "replay_reservoir",
+                ConfigValue::Int(self.replay_reservoir.into()),
+            ),
+            (
+                "append_per_checkpoint",
+                ConfigValue::Int(self.append_per_checkpoint.into()),
+            ),
+            ("num_streams", ConfigValue::Int(self.num_streams.into())),
+            (
+                "cost_model_lambda",
+                ConfigValue::Float(self.cost_model_lambda),
             ),
             (
                 "max_program_depth",
@@ -775,10 +1057,89 @@ impl ExperimentConfig {
             ),
         ])
     }
+
+    /// Canonical JSON for this config — what [`compute_config_hash`] hashes.
+    pub fn to_json(&self) -> String {
+        canonical_config_serialization(&self.to_config_value())
+    }
+
+    /// SHA-256 of the canonical serialization.
+    pub fn config_hash(&self) -> String {
+        compute_config_hash(&self.to_config_value())
+    }
 }
 
 fn string_list(values: &[String]) -> ConfigValue {
     ConfigValue::List(values.iter().map(ConfigValue::str).collect())
+}
+
+fn get_str(
+    map: &BTreeMap<String, ConfigValue>,
+    field: &'static str,
+    default: &str,
+) -> Result<String, SchemaError> {
+    match map.get(field) {
+        None => Ok(default.to_owned()),
+        Some(value) => value
+            .as_str()
+            .map(str::to_owned)
+            .ok_or(SchemaError::MalformedField {
+                field,
+                expected: "string",
+            }),
+    }
+}
+
+fn get_u64(
+    map: &BTreeMap<String, ConfigValue>,
+    field: &'static str,
+    default: u64,
+) -> Result<u64, SchemaError> {
+    match map.get(field) {
+        None => Ok(default),
+        Some(value) => {
+            value
+                .as_int()
+                .and_then(|i| u64::try_from(i).ok())
+                .ok_or(SchemaError::MalformedField {
+                    field,
+                    expected: "non-negative integer",
+                })
+        }
+    }
+}
+
+fn get_u32(
+    map: &BTreeMap<String, ConfigValue>,
+    field: &'static str,
+    default: u32,
+) -> Result<u32, SchemaError> {
+    match map.get(field) {
+        None => Ok(default),
+        Some(value) => {
+            value
+                .as_int()
+                .and_then(|i| u32::try_from(i).ok())
+                .ok_or(SchemaError::MalformedField {
+                    field,
+                    expected: "non-negative integer",
+                })
+        }
+    }
+}
+
+fn get_f64(
+    map: &BTreeMap<String, ConfigValue>,
+    field: &'static str,
+    default: f64,
+) -> Result<f64, SchemaError> {
+    match map.get(field) {
+        None => Ok(default),
+        Some(value) => value.as_f64().ok_or(SchemaError::MalformedField {
+            field,
+            expected: "number",
+        }),
+    }
 }
 
 fn check_range(
@@ -901,6 +1262,325 @@ mod tests {
             ..Default::default()
         };
         assert!(zero_tasks.checked().is_err());
+
+        for (field, config) in [
+            (
+                "budget",
+                ExperimentConfig {
+                    budget: 0,
+                    ..Default::default()
+                },
+            ),
+            (
+                "checkpoint_size",
+                ExperimentConfig {
+                    checkpoint_size: 0,
+                    ..Default::default()
+                },
+            ),
+            (
+                "library_bound",
+                ExperimentConfig {
+                    library_bound: 0,
+                    ..Default::default()
+                },
+            ),
+            (
+                "window",
+                ExperimentConfig {
+                    window: 0,
+                    ..Default::default()
+                },
+            ),
+            (
+                "append_per_checkpoint",
+                ExperimentConfig {
+                    append_per_checkpoint: 0,
+                    ..Default::default()
+                },
+            ),
+            (
+                "num_streams",
+                ExperimentConfig {
+                    num_streams: 0,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            assert!(config.validate().is_err(), "{field} = 0 must be rejected");
+        }
+
+        // R = 0 is legal: it degrades REPLAY-C to WINDOW-C, a sensitivity point.
+        assert!(
+            ExperimentConfig {
+                replay_reservoir: 0,
+                ..Default::default()
+            }
+            .validate()
+            .is_ok()
+        );
+
+        for lambda in [-0.1, 1.5, f64::NAN] {
+            assert!(matches!(
+                ExperimentConfig {
+                    cost_model_lambda: lambda,
+                    ..Default::default()
+                }
+                .validate(),
+                Err(SchemaError::LambdaOutOfRange { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn policy_names_are_the_spec_names() {
+        assert_eq!(
+            Policy::ALL.map(Policy::name),
+            [
+                "FLAT",
+                "ORACLE",
+                "FROZEN-C",
+                "APPEND-C",
+                "HISTORY-C",
+                "WINDOW-C",
+                "REPLAY-C"
+            ]
+        );
+        for policy in Policy::ALL {
+            assert_eq!(Policy::from_name(policy.name()).unwrap(), policy);
+        }
+        // The Python-era names are gone and must not be silently accepted.
+        for stale in [
+            "primitive",
+            "frozen",
+            "accumulate",
+            "reselect",
+            "recent_window",
+            "recent_replay",
+            "flat",
+        ] {
+            assert!(
+                matches!(
+                    Policy::from_name(stale),
+                    Err(SchemaError::UnknownPolicy { .. })
+                ),
+                "{stale} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn policies_must_be_present_and_unique() {
+        let empty = ExperimentConfig {
+            policies: Vec::new(),
+            ..Default::default()
+        };
+        assert!(matches!(empty.validate(), Err(SchemaError::EmptyPolicies)));
+
+        let duplicated = ExperimentConfig {
+            policies: vec![Policy::Flat, Policy::ReplayC, Policy::Flat],
+            ..Default::default()
+        };
+        assert!(matches!(
+            duplicated.validate(),
+            Err(SchemaError::DuplicatePolicy { name: "FLAT" })
+        ));
+    }
+
+    #[test]
+    fn config_round_trips_json_and_hashes_stably() {
+        let original = ExperimentConfig {
+            name: "round_trip".to_owned(),
+            description: "every field set to something other than its default".to_owned(),
+            random_seed: 7,
+            num_tasks: 500,
+            num_inputs: 5,
+            policies: vec![Policy::Flat, Policy::ReplayC],
+            abstraction_filters: vec!["no_projections".to_owned()],
+            budget: 12_345,
+            checkpoint_size: 10,
+            library_bound: 16,
+            window: 64,
+            replay_reservoir: 0,
+            append_per_checkpoint: 2,
+            num_streams: 20,
+            cost_model_lambda: 0.25,
+            max_program_depth: 4,
+            max_program_size: 9,
+        };
+
+        // JSON -> struct -> ConfigValue -> JSON, unchanged.
+        let json = original.to_json();
+        let parsed = ExperimentConfig::from_json(&json).unwrap();
+        assert_eq!(parsed, original);
+        assert_eq!(parsed.to_json(), json);
+        assert_eq!(parsed.config_hash(), original.config_hash());
+
+        // The hash is a function of the values, not of the object's history.
+        let hash = original.config_hash();
+        assert_eq!(hash.len(), 64);
+        assert_eq!(
+            hash,
+            compute_config_hash(
+                &ExperimentConfig::from_json(&json)
+                    .unwrap()
+                    .to_config_value()
+            )
+        );
+    }
+
+    #[test]
+    fn every_field_is_inside_the_config_hash() {
+        // A field that changes a run but not the hash is a reproducibility hole:
+        // two different runs would claim identical provenance.
+        let base = ExperimentConfig::default();
+        let hash = base.config_hash();
+        let mutations = [
+            ExperimentConfig {
+                name: "x".to_owned(),
+                ..base.clone()
+            },
+            ExperimentConfig {
+                description: "x".to_owned(),
+                ..base.clone()
+            },
+            ExperimentConfig {
+                random_seed: 43,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                num_tasks: 999,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                num_inputs: 5,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                policies: vec![Policy::Flat],
+                ..base.clone()
+            },
+            ExperimentConfig {
+                abstraction_filters: vec!["f".to_owned()],
+                ..base.clone()
+            },
+            ExperimentConfig {
+                budget: 99_999,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                checkpoint_size: 26,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                library_bound: 16,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                window: 101,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                replay_reservoir: 51,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                append_per_checkpoint: 2,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                num_streams: 13,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                cost_model_lambda: 0.5,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                max_program_depth: 7,
+                ..base.clone()
+            },
+            ExperimentConfig {
+                max_program_size: 16,
+                ..base.clone()
+            },
+        ];
+        // One mutation per field: if the count here stops matching the struct,
+        // a field was added without being hashed.
+        assert_eq!(
+            mutations.len(),
+            base.to_config_value().as_map().unwrap().len()
+        );
+        for mutated in mutations {
+            assert_ne!(mutated.config_hash(), hash);
+        }
+    }
+
+    #[test]
+    fn config_parsing_rejects_stale_and_malformed_input() {
+        // A Python-era YAML-shaped config, transliterated to JSON.
+        let stale = r#"{"name": "core", "policies": ["primitive", "frozen"]}"#;
+        assert!(matches!(
+            ExperimentConfig::from_json(stale),
+            Err(SchemaError::UnknownPolicy { .. })
+        ));
+
+        // A typo'd field must fail rather than silently fall back to a default.
+        let typo = r#"{"policies": ["FLAT"], "libary_bound": 8}"#;
+        assert!(matches!(
+            ExperimentConfig::from_json(typo),
+            Err(SchemaError::UnknownField { .. })
+        ));
+
+        let wrong_type = r#"{"policies": ["FLAT"], "budget": "lots"}"#;
+        assert!(matches!(
+            ExperimentConfig::from_json(wrong_type),
+            Err(SchemaError::MalformedField {
+                field: "budget",
+                ..
+            })
+        ));
+
+        let negative = r#"{"policies": ["FLAT"], "num_streams": -1}"#;
+        assert!(ExperimentConfig::from_json(negative).is_err());
+
+        assert!(matches!(
+            ExperimentConfig::from_json("not json"),
+            Err(SchemaError::Json(_))
+        ));
+
+        // Omitted fields fall back to documented defaults.
+        let minimal = ExperimentConfig::from_json(r#"{"policies": ["FLAT"]}"#).unwrap();
+        assert_eq!(minimal.checkpoint_size, 25);
+        assert_eq!(minimal.library_bound, 8);
+        assert_eq!(minimal.policies, vec![Policy::Flat]);
+    }
+
+    #[test]
+    fn shipped_configs_load_and_validate() {
+        for name in ["pilot", "core", "robustness"] {
+            let path = repo_root().join("configs").join(format!("{name}.json"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let config = ExperimentConfig::from_json(&text)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!(config.name, name);
+            assert_eq!(config.policies.len(), Policy::ALL.len());
+            assert_eq!(config.num_inputs, 4);
+        }
+
+        let core = ExperimentConfig::from_json(
+            &std::fs::read_to_string(repo_root().join("configs/core.json")).unwrap(),
+        )
+        .unwrap();
+        // The frozen learning parameters of spec 10 / checklist 22.2.
+        assert_eq!(core.checkpoint_size, 25);
+        assert_eq!(core.library_bound, 8);
+        assert_eq!(core.window, 100);
+        assert_eq!(core.replay_reservoir, 50);
+        assert_eq!(core.append_per_checkpoint, 1);
+        assert!(core.num_streams >= 12, "the core run needs >= 12 streams");
+        assert_eq!(core.cost_model_lambda, 0.0);
     }
 
     #[test]

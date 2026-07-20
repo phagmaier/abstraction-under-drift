@@ -1,0 +1,19 @@
+{
+  "name": "pilot",
+  "description": "Small-scale pilot run: 100 four-input Boolean tasks on a single stream. Validates the synthesis pipeline, abstraction-library learning, and metric collection before the core experiment. Not a result.",
+  "random_seed": 42,
+  "num_tasks": 100,
+  "num_inputs": 4,
+  "num_streams": 1,
+  "policies": ["FLAT", "ORACLE", "FROZEN-C", "APPEND-C", "HISTORY-C", "WINDOW-C", "REPLAY-C"],
+  "abstraction_filters": [],
+  "budget": 20000,
+  "checkpoint_size": 25,
+  "library_bound": 8,
+  "window": 100,
+  "replay_reservoir": 50,
+  "append_per_checkpoint": 1,
+  "cost_model_lambda": 0.0,
+  "max_program_depth": 5,
+  "max_program_size": 12
+}

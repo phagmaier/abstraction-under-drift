@@ -1,0 +1,19 @@
+{
+  "name": "robustness",
+  "description": "Robustness base point for the sensitivity checks of spec section 30: library bound N=16, macro cost penalty lambda=0.5. Seeds, task counts, and input arities are swept by the runner, one config hash per sweep point.",
+  "random_seed": 0,
+  "num_tasks": 1000,
+  "num_inputs": 4,
+  "num_streams": 12,
+  "policies": ["FLAT", "ORACLE", "FROZEN-C", "APPEND-C", "HISTORY-C", "WINDOW-C", "REPLAY-C"],
+  "abstraction_filters": [],
+  "budget": 100000,
+  "checkpoint_size": 25,
+  "library_bound": 16,
+  "window": 100,
+  "replay_reservoir": 50,
+  "append_per_checkpoint": 1,
+  "cost_model_lambda": 0.5,
+  "max_program_depth": 6,
+  "max_program_size": 15
+}

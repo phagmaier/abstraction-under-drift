@@ -8,7 +8,7 @@ comparing seven library-maintenance policies on identical task streams.
 was abandoned for being too slow; it is retained *only* as a conformance
 reference and is not built, tested, or imported by anything.
 
-> **Status:** the exact machinery is done and green (`cargo test`, 124 tests).
+> **Status:** the exact machinery is done and green (`cargo test`, 167 tests).
 > Ported and complete: reproducibility/versioning (`schemas.rs`), exact
 > semantics (`semantics.rs`), program AST (`ast.rs`), operators
 > (`operators.rs`), the deterministic reference enumerator (`enumerator.rs`),
@@ -17,10 +17,13 @@ reference and is not built, tested, or imported by anything.
 > container, never implemented in Python) and `mine.rs` — a native greedy-MDL
 > miner that **replaces Stitch entirely**.
 >
+> Also ported: seeded determinism (`rng.rs`), the reference docs (`docs/`), and
+> the configs (`configs/*.json`).
+>
 > **Not yet built:** task generation, benchmark manifests, policies, the
 > continual runner, metrics, and stats. Also missing from the repo: a binary
-> entry point (`mincost::run_cli` is unreachable dead code), configs, docs, and
-> the generated `benchmarks/base_complexity/` tables.
+> entry point (`mincost::run_cli` is unreachable dead code) and the generated
+> `benchmarks/base_complexity/` tables.
 >
 > **Next:** wire a real CLI, regenerate the base-complexity artifacts, then
 > structured task generation (§9 of the spec).
@@ -28,7 +31,7 @@ reference and is not built, tested, or imported by anything.
 ## Get running
 
 ```bash
-cargo test              # 124 tests: 111 unit + 7 mining + 6 python-parity
+cargo test              # 167 tests: 135 unit + 3 cli + 1 artifact + 15 contract + 7 mining + 6 parity
 cargo test --release    # the full-universe enumeration tests are much faster here
 cargo clippy -- -D warnings
 cargo fmt --check
@@ -87,13 +90,21 @@ src/
   mincost.rs      DONE ✅  full-universe base tables, audit, read-only artifacts, SVG histogram
   mine.rs         DONE ✅  greedy-MDL abstraction miner (replaces the Stitch spike)
   schemas.rs      DONE ✅  ConfigValue, canonical JSON + hashing, RunRecord, ExperimentConfig
+  rng.rs          DONE ✅  SplitMix64 + xoshiro256**, unbiased next_below, named per-purpose streams
   errors.rs       DONE ✅  one thiserror enum per module
   main.rs         STUB ⬜  still a toy; needs to become the real CLI
   (missing)       TODO ⬜  taskgen · benchmark · policies · runner · metrics · stats
 
 tests/
-  python_parity.rs   frozen expected values captured from the Python reference
-  mining.rs          miner ↔ enumerator ↔ pricing integration
+  python_parity.rs        frozen expected values captured from the Python reference
+  experiment_contract.rs  executable form of docs/experiment_contract.md
+  mining.rs               miner ↔ enumerator ↔ pricing integration
+configs/
+  {pilot,core,robustness}.json   loaded and validated by `ExperimentConfig::from_json`
+docs/
+  implementation_checklist.md   the plan of record; the spec cross-references its numbering
+  experiment_contract.md        the frozen conventions
+  preregistration.md            skeleton, filled in at §22.5
 examples/
   mine_scale.rs      miner timing probe over enumerated corpora
 
@@ -143,21 +154,20 @@ failure → `MineError`.
 - **No binary.** `main.rs` prints an assignment index. `mincost::run_cli` and
   `CliOptions` are fully implemented but nothing calls them, so the
   base-complexity artifacts have never been generated in this repo.
-- **`benchmarks/`, `configs/`, `docs/`, `runs/` do not exist here.** The Python
-  project at `~/Code/abstraction-under-drift/` still has `docs/specification.md`,
-  `docs/implementation_checklist.md`, `docs/experiment_contract.md`,
-  `docs/preregistration.md`, three `configs/*.yaml`, and a generated
-  `benchmarks/base_complexity/`. Port the docs; regenerate the artifacts rather
-  than copying them.
+- **`benchmarks/` and `runs/` do not exist here.** The Python project at
+  `~/Code/abstraction-under-drift/` has a generated `benchmarks/base_complexity/`;
+  regenerate those artifacts rather than copying them. Docs and configs are
+  ported (`docs/`, `configs/`).
 - **Candidate validity filters are partial.** `mine.rs` enforces arity bounds,
   all-parameters-used, positive net utility, and never re-learning a primitive.
   The spec's corpus-occurrence thresholds (≥3 distinct task solutions, ≥2
   below-root) and the expanded-body size cap are not implemented — they belong
   with the policy layer, which will supply the per-task corpus structure the
   miner currently does not see.
-- **No config format.** The Python side used YAML. With no `serde`, either
-  hand-roll a small config reader or express configs as the JSON that
-  `schemas::parse_json` already handles. Prefer JSON.
+- **`budget` is a placeholder.** `configs/*.json` carry a provisional `B`;
+  checklist §11.5 calibrates it against the base language and §22.3 freezes it.
+  Nothing has calibrated it yet, so do not read a solve rate from a pilot run as
+  if the budget were meaningful.
 
 ## Reference docs
 
@@ -165,4 +175,11 @@ failure → `MineError`.
 |---|---|
 | `Abstraction Under Drift.md` | The full spec — domain, search machine, policies, metrics, gates. Rust-updated. |
 | Module-level `//!` docs | The real design rationale. `mine.rs`, `enumerator.rs`, and `abstraction.rs` in particular explain *why*, not just what. Read them before changing those files. |
-| `~/Code/abstraction-under-drift/docs/` | Not yet ported: checklist, experiment contract, preregistration. Python-flavored but the numbered sections still index the spec. |
+| `docs/implementation_checklist.md` | The plan of record. Its numbered sections are what the spec and this file cross-reference — do not renumber. Ported to Rust; §2 (the Stitch spike) is retained only as history. |
+| `docs/experiment_contract.md` | The frozen conventions: truth-table encoding, operator interface, concept identity, operator order, pricing hash, seeds. Verified against the Rust code during the port and enforced by `tests/experiment_contract.rs`. |
+| `docs/preregistration.md` | Skeleton. Filled in at checklist §22.5, before the core run, never after. |
+
+The Python-era `docs/specification.md` was **not** ported: `Abstraction Under
+Drift.md` supersedes it. The two were diffed during the port and nothing of
+substance was lost — every constraint, metric, and gate in the old document
+appears in the new one.

@@ -8,5 +8,6 @@ pub mod mincost;
 pub mod mine;
 pub mod operators;
 pub mod pricing;
+pub mod rng;
 pub mod schemas;
 pub mod semantics;
