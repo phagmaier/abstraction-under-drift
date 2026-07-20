@@ -7,7 +7,7 @@
   "num_streams": 1,
   "policies": ["FLAT", "ORACLE", "FROZEN-C", "APPEND-C", "HISTORY-C", "WINDOW-C", "REPLAY-C"],
   "abstraction_filters": [],
-  "budget": 20000,
+  "budget": 372542,
   "checkpoint_size": 25,
   "library_bound": 8,
   "window": 100,

@@ -7,14 +7,18 @@
 
 use std::process::ExitCode;
 
-use aud::mincost::{self, CliOptions};
+use aud::leverage::{render_report, run_stage_one};
+use aud::mincost::{
+    self, ARTIFACT_FILENAME, CliOptions, DEFAULT_ARTIFACT_DIRECTORY, load_base_complexity_artifact,
+};
 
 const USAGE: &str = "\
 usage: aud <subcommand> [options]
 
 Subcommands:
-  mincost   Generate immutable exact base-complexity tables
-  taskgen   Generate structured task streams (not yet implemented)
+  mincost        Generate immutable exact base-complexity tables
+  leverage-gate  Run the manual leverage/debt stop-go gate
+  taskgen        Generate structured task streams (not yet implemented)
   manifest  Build benchmark manifests (not yet implemented)
   price     Price tasks under a search library (not yet implemented)
   mine      Mine abstractions from solved programs (not yet implemented)
@@ -39,6 +43,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
             ExitCode::SUCCESS
         }
         "mincost" => run_mincost(remaining),
+        "leverage-gate" => run_leverage_gate(remaining),
         command if FUTURE_SUBCOMMANDS.contains(&command) => {
             eprintln!("aud {command}: not yet implemented");
             ExitCode::FAILURE
@@ -77,6 +82,62 @@ fn run_mincost(arguments: &[String]) -> ExitCode {
             eprintln!("aud mincost: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn run_leverage_gate(arguments: &[String]) -> ExitCode {
+    let mut output_path = None;
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "usage: aud leverage-gate [--output PATH]\n\nRuns separate pilot and held-out pools; it never reads or writes benchmark manifests."
+                );
+                return ExitCode::SUCCESS;
+            }
+            "--output" => {
+                let Some(path) = arguments.get(index + 1) else {
+                    eprintln!("aud leverage-gate: --output requires a path");
+                    return ExitCode::from(2);
+                };
+                output_path = Some(path);
+                index += 1;
+            }
+            argument => {
+                eprintln!("aud leverage-gate: unknown option {argument}");
+                return ExitCode::from(2);
+            }
+        }
+        index += 1;
+    }
+    let path = std::path::Path::new(DEFAULT_ARTIFACT_DIRECTORY).join(ARTIFACT_FILENAME);
+    let tables = match load_base_complexity_artifact(&path) {
+        Ok(tables) => tables,
+        Err(error) => {
+            eprintln!("aud leverage-gate: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = match run_stage_one(&tables) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("aud leverage-gate: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = render_report(&report);
+    print!("{text}");
+    if let Some(path) = output_path
+        && let Err(error) = std::fs::write(path, text)
+    {
+        eprintln!("aud leverage-gate: could not write {}: {error}", path);
+        return ExitCode::FAILURE;
+    }
+    if report.positive_transfer_passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

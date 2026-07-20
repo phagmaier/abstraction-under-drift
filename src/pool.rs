@@ -284,13 +284,27 @@ impl TaskPool {
         mincost: &[u32],
         config: PoolConfig,
     ) -> Result<Self, PoolError> {
+        Self::generate_excluding(master_seed, bins, mincost, config, BTreeSet::new())
+    }
+
+    /// Generate a pool while excluding targets already used by an earlier,
+    /// independent pool.  The exclusion set is copied into this pool's claimed
+    /// state before the first draw, making pilot and held-out gate pools
+    /// provably disjoint rather than merely differently seeded.
+    pub fn generate_excluding(
+        master_seed: u64,
+        bins: &ComplexityBins,
+        mincost: &[u32],
+        config: PoolConfig,
+        excluded: BTreeSet<TruthTable>,
+    ) -> Result<Self, PoolError> {
         config.validate()?;
         let gate = ComplexityGate::new(mincost, bins)?;
         let filter = TargetFilter::with_complexity(gate);
         let required = config.required_per_bin();
         let bin_count = bins.ranges().len();
 
-        let mut claimed: BTreeSet<TruthTable> = BTreeSet::new();
+        let mut claimed = excluded;
         let mut regimes = Vec::with_capacity(Regime::ALL.len());
 
         for regime in Regime::ALL {
@@ -1001,6 +1015,28 @@ mod tests {
 
     fn generate() -> TaskPool {
         TaskPool::generate(SEED, &bins(), &synthetic_mincost(), test_config()).unwrap()
+    }
+
+    #[test]
+    fn excluded_targets_make_successive_pools_disjoint() {
+        let pilot = generate();
+        let excluded = pilot
+            .entries()
+            .map(|entry| entry.target.truth_table)
+            .collect::<BTreeSet<_>>();
+        let held_out = TaskPool::generate_excluding(
+            SEED + 1,
+            &bins(),
+            &synthetic_mincost(),
+            test_config(),
+            excluded.clone(),
+        )
+        .unwrap();
+        let targets = held_out
+            .entries()
+            .map(|entry| entry.target.truth_table)
+            .collect::<BTreeSet<_>>();
+        assert!(excluded.is_disjoint(&targets));
     }
 
     #[test]

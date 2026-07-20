@@ -29,9 +29,10 @@ not a live comparison.
 > **Not yet built:** the `RANDOM` control, per-block exact-cost matching,
 > benchmark manifests, policies, the continual runner, metrics, and stats.
 >
-> **Next:** `RANDOM` (§8.3), exact-cost matching (§10.2), manifests (§8.6).
-> `to-do.md` is the ordered plan being worked through; its Phase 0 is stale
-> (both items are done).
+> **Stage 1 manual leverage gate:** passed — `docs/manual_leverage_gate.md`
+> records the separate-pilot calibration (`B=372542`), positive transfer, debt,
+> and an approximately 0.22 h conservative release-runtime projection. `to-do.md` is the
+> ordered plan being worked through; its Phase 0 is stale (both items are done).
 
 ## Get running
 
@@ -222,10 +223,10 @@ failure → `MineError`.
   below-root) and the expanded-body size cap are not implemented — they belong
   with the policy layer, which will supply the per-task corpus structure the
   miner currently does not see.
-- **`budget` is a placeholder.** `configs/*.json` carry a provisional `B`;
-  checklist §11.5 calibrates it against the base language and §22.3 freezes it.
-  Nothing has calibrated it yet, so do not read a solve rate from a pilot run as
-  if the budget were meaningful.
+- **Stage 1 budget is frozen.** The manual gate calibrated `B=372542` against
+  separate pilot pools (72.5% FLAT middle-bin solve rate) and recorded it in
+  `configs/pilot.json`; see `docs/manual_leverage_gate.md`. Final manifests do
+  not yet exist, so they must use this value rather than recalibrating.
 
 ## Reference docs
 

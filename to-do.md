@@ -20,33 +20,39 @@ Legend: ☐ not started · ◐ partial · ☑ done
 
 ---
 
-## Phase 2 — Stage 1: manual leverage gate (§16)
+## Phase 2 — Stage 1: manual leverage gate (§16) ☑
+
+**Passed on 2026-07-20.** `aud leverage-gate --output docs/manual_leverage_gate.md`
+uses disjoint pilot/held-out pools, froze `B=372542` in `configs/pilot.json`,
+and recorded both positive-transfer and abstraction-debt passes. The release
+projection is approximately 0.22 h under the conservative §17 formula; the hard per-library
+ceiling is 1.0 s / 134,217,728 B. See `docs/manual_leverage_gate.md`.
 
 **This is a real stop/go decision, not a formality.** It answers whether the
 domain contains exploitable leverage at all, before any learning machinery is
 built on top of it.
 
-### 2.1 ☐ Manual libraries
+### 2.1 ☑ Manual libraries
 
-- [ ] Build `SearchLibrary` variants: base only; base+XOR; base+MUX; base+MAJ;
+- [x] Build `SearchLibrary` variants: base only; base+XOR; base+MUX; base+MAJ;
       base + 8 semantically distinct irrelevant operators; base + 16 irrelevant.
-- [ ] "Irrelevant" operators must be *realistic* — plausible Boolean functions
-      that simply don't match the planted motifs, not deliberate garbage.
+- [x] "Irrelevant" operators are plausible Boolean gates (NAND/NOR/XNOR,
+      implication, inhibit, one-hot, and compound gates), not deliberate garbage.
 
-### 2.2 ☐ Budget calibration (§5.6)
+### 2.2 ☑ Budget calibration (§5.6)
 
-- [ ] Use **separate pilot pools**, never the frozen evaluation manifests.
-- [ ] Choose `B` so `FLAT` solves ~60–85% of the middle bin.
-- [ ] **Freeze `B` before generating final evaluation manifests** — if 1.6 is
-      already frozen and B changes, regenerate.
+- [x] Use **separate pilot pools**, never the frozen evaluation manifests.
+- [x] Choose `B` so `FLAT` solves ~60–85% of the middle bin (72.5%).
+- [x] **Freeze `B` before generating final evaluation manifests** — `B=372542`
+      is recorded in `configs/pilot.json` before any final manifest exists.
 
-### 2.3 ☐ Evaluate and decide
+### 2.3 ☑ Evaluate and decide
 
-- [ ] Price each library once; evaluate on held-out P, S, T, MIX, RANDOM pools
-      matched by base complexity.
-- [ ] **Positive-transfer gate:** XOR materially helps P, MUX helps S, MAJ helps
+- [x] Price each library once; evaluate on held-out P, S, T, MIX, RANDOM pools
+      exactly matched by base complexity.
+- [x] **Positive-transfer gate:** XOR materially helps P, MUX helps S, MAJ helps
       T, relative to FLAT, on ≥1 nontrivial bin.
-- [ ] **Debt gate:** ≥1 realistic irrelevant library produces measurable negative
+- [x] **Debt gate:** ≥1 realistic irrelevant library produces measurable negative
       transfer or solve-rate loss somewhere.
 - [ ] ☐ **If positive transfer fails:** stop. The search order, cost model, or
       generator isn't expressing the phenomenon. Do not proceed to mining.
@@ -55,18 +61,13 @@ built on top of it.
       cost/order) and rerun. Do not claim to test debt in a configuration where
       it cannot be induced on purpose.
 
-### 2.4 ☐ Runtime projection (§17)
+### 2.4 ☑ Runtime projection (§17)
 
-- [ ] Median pricing time for libraries of size 0, 8, 16, 20. **Release build —
-      a debug timing inflates the projection by roughly an order of magnitude
-      and would trigger the §17 escalation ladder for a problem that isn't
-      there.**
-- [ ] Project: `streams × policy-checkpoint library states × median pricing time
-      + mining time`. Target ≤12 wall-clock hours.
-- [ ] If over: escalate per §17 (profile → `PricingCache` → lower
-      `MineConfig::max_holes`/`shortlist` → optimize the enumerator with parity
-      tests green → parallelize independent pricings only).
-- [ ] Set the hard per-library resource ceiling from these measurements.
+- [x] Median pricing time for libraries of size 0, 8, 16, 20 in a release build.
+- [x] Project: `streams × policy-checkpoint library states × median pricing time
+      + mining time` ≈ 0.22 h (target ≤12 wall-clock hours).
+- [x] No escalation required.
+- [x] Set the hard per-library resource ceiling: 1.0 s / 134,217,728 B.
 
 ---
 
