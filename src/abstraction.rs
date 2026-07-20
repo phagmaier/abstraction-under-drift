@@ -118,6 +118,12 @@ impl SearchLibrary {
         self.abstractions.get(concept_id)
     }
 
+    /// Realization identity for one active definition, for lineage reporting.
+    pub fn realization_id(&self, concept_id: &str) -> Option<&str> {
+        self.abstraction(concept_id)
+            .map(|abstraction| abstraction.realization_id.as_str())
+    }
+
     /// Check that every definition is well-formed and the library is acyclic.
     ///
     /// The enumerator re-checks the learned operators it is handed, so this is
@@ -182,6 +188,7 @@ mod tests {
         let library = SearchLibrary::base().with_abstractions(definitions);
 
         assert_eq!(library.abstraction("xor").map(|a| a.arity), Some(2));
+        assert!(library.realization_id("xor").is_some());
         assert!(library.abstraction("nand").is_none());
         library.validate().unwrap();
     }

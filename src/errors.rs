@@ -140,6 +140,12 @@ pub enum SchemaError {
     #[error("policy {name} listed more than once")]
     DuplicatePolicy { name: &'static str },
 
+    #[error(
+        "candidate_filter.max_expanded_operator_nodes = {max} is below \
+         min_expanded_operator_nodes = {min}"
+    )]
+    CandidateFilterSizeBounds { min: u32, max: u32 },
+
     #[error("unknown configuration field {field:?}")]
     UnknownField { field: String },
 
@@ -273,6 +279,9 @@ pub enum PricingError {
     Json(#[from] JsonError),
 
     #[error(transparent)]
+    Ast(#[from] AstError),
+
+    #[error(transparent)]
     Enumerator(#[from] EnumeratorError),
 }
 
@@ -355,6 +364,27 @@ pub enum MincostError {
 
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+/// A policy-layer candidate filter received invalid historical provenance or
+/// failed while expanding a mined definition (checklist §9.3).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum CandidateFilterError {
+    #[error("candidate-filter provenance repeats task index {task_index}")]
+    DuplicateTaskIndex { task_index: usize },
+
+    #[error("task solution {task_index} is not a valid fully expanded base program")]
+    InvalidTaskSolution {
+        task_index: usize,
+        #[source]
+        source: AstError,
+    },
+
+    #[error(transparent)]
+    Ast(#[from] AstError),
+
+    #[error(transparent)]
+    Operator(#[from] OperatorError),
 }
 
 /// Abstraction mining was misconfigured, or a mined rewrite failed to preserve

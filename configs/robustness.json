@@ -6,7 +6,12 @@
   "num_inputs": 4,
   "num_streams": 12,
   "policies": ["FLAT", "ORACLE", "FROZEN-C", "APPEND-C", "HISTORY-C", "WINDOW-C", "REPLAY-C"],
-  "abstraction_filters": [],
+  "candidate_filter": {
+    "min_distinct_task_solutions": 3,
+    "min_distinct_below_root_solutions": 2,
+    "min_expanded_operator_nodes": 2,
+    "max_expanded_operator_nodes": 20
+  },
   "budget": 100000,
   "checkpoint_size": 25,
   "library_bound": 16,

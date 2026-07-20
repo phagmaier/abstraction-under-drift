@@ -216,6 +216,10 @@ impl MinedAbstraction {
 pub struct MiningResult {
     /// Abstractions in the order they were committed; later ones may call earlier.
     pub abstractions: Vec<MinedAbstraction>,
+    /// Immutable input to this mining run, retained for post-filter rescoring.
+    pub source_corpus: Vec<Node>,
+    /// The minimum net utility used when this result was mined.
+    pub min_utility: i64,
     /// The corpus after every rewrite, index-aligned with the input programs.
     pub rewritten: Vec<Node>,
     /// Definitions for every learned call in `rewritten`, keyed by concept id.
@@ -575,6 +579,42 @@ fn corpus_cost(corpus: &[Node]) -> u32 {
     corpus.iter().map(language_cost).sum()
 }
 
+/// Re-score one definition exactly and rewrite its top-down occurrences.
+///
+/// Policy-layer dependency closure uses this after inlining a rejected
+/// prerequisite. It is intentionally the same rewrite and accounting path as
+/// mining, so a post-filter candidate cannot retain stale utility statistics.
+pub fn rescore_and_rewrite(
+    corpus: &[Node],
+    abstraction: &Abstraction,
+) -> (Utility, usize, Vec<Node>) {
+    let cost_before = corpus_cost(corpus);
+    let mut uses = 0;
+    let rewritten: Vec<Node> = corpus
+        .iter()
+        .map(|program| {
+            rewrite(
+                program,
+                &abstraction.body,
+                abstraction.arity,
+                &abstraction.concept_id,
+                &mut uses,
+            )
+        })
+        .collect();
+    let definition_cost = language_cost(&abstraction.body) as i64;
+    let corpus_saving = cost_before as i64 - corpus_cost(&rewritten) as i64;
+    (
+        Utility {
+            corpus_saving,
+            definition_cost,
+            net: corpus_saving - definition_cost,
+        },
+        uses,
+        rewritten,
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Mining
 // ---------------------------------------------------------------------------
@@ -664,19 +704,7 @@ pub fn mine_with_seed(
             let concept_id = compute_concept_id(arity, truth_table)?;
             let abstraction = Abstraction::new(concept_id.clone(), arity, body);
 
-            let mut uses = 0;
-            let rewritten: Vec<Node> = current
-                .iter()
-                .map(|p| rewrite(p, &abstraction.body, arity, &concept_id, &mut uses))
-                .collect();
-
-            let definition_cost = language_cost(&abstraction.body) as i64;
-            let corpus_saving = cost_before as i64 - corpus_cost(&rewritten) as i64;
-            let utility = Utility {
-                corpus_saving,
-                definition_cost,
-                net: corpus_saving - definition_cost,
-            };
+            let (utility, uses, rewritten) = rescore_and_rewrite(&current, &abstraction);
             if utility.net < config.min_utility {
                 // Did not pay for itself once overlaps were accounted for.
                 continue;
@@ -685,7 +713,7 @@ pub fn mine_with_seed(
             let candidate_key = (
                 utility.net,
                 std::cmp::Reverse(arity),
-                std::cmp::Reverse(definition_cost),
+                std::cmp::Reverse(utility.definition_cost),
                 std::cmp::Reverse(key),
             );
             let is_better = match &best {
@@ -738,6 +766,8 @@ pub fn mine_with_seed(
     let final_cost = corpus_cost(&current);
     Ok(MiningResult {
         abstractions: mined,
+        source_corpus: corpus.to_vec(),
+        min_utility: config.min_utility,
         rewritten: current,
         library,
         original_cost,

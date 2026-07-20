@@ -762,6 +762,142 @@ impl Policy {
     }
 }
 
+/// Run-wide thresholds for the policy-layer §9.3 candidate filter.
+///
+/// These values deliberately live in [`ExperimentConfig`], not `MineConfig`:
+/// mining remains a corpus-only compression procedure while policies apply the
+/// same task-provenance checks to every condition (rule 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CandidateFilterConfig {
+    /// A candidate must occur in at least this many distinct solved tasks.
+    pub min_distinct_task_solutions: u32,
+    /// A candidate must occur below the root in at least this many distinct tasks.
+    pub min_distinct_below_root_solutions: u32,
+    /// Minimum base-DSL operator nodes in the recursively expanded definition.
+    pub min_expanded_operator_nodes: u32,
+    /// Maximum base-DSL operator nodes in the recursively expanded definition.
+    pub max_expanded_operator_nodes: u32,
+}
+
+impl Default for CandidateFilterConfig {
+    fn default() -> Self {
+        Self {
+            min_distinct_task_solutions: 3,
+            min_distinct_below_root_solutions: 2,
+            min_expanded_operator_nodes: 2,
+            max_expanded_operator_nodes: 20,
+        }
+    }
+}
+
+impl CandidateFilterConfig {
+    /// Validate the thresholds before a run begins.
+    pub fn validate(&self) -> Result<(), SchemaError> {
+        check_range(
+            "candidate_filter.min_distinct_task_solutions",
+            self.min_distinct_task_solutions,
+            1,
+            None,
+        )?;
+        check_range(
+            "candidate_filter.min_distinct_below_root_solutions",
+            self.min_distinct_below_root_solutions,
+            1,
+            None,
+        )?;
+        check_range(
+            "candidate_filter.min_expanded_operator_nodes",
+            self.min_expanded_operator_nodes,
+            1,
+            None,
+        )?;
+        check_range(
+            "candidate_filter.max_expanded_operator_nodes",
+            self.max_expanded_operator_nodes,
+            1,
+            None,
+        )?;
+        if self.max_expanded_operator_nodes < self.min_expanded_operator_nodes {
+            return Err(SchemaError::CandidateFilterSizeBounds {
+                min: self.min_expanded_operator_nodes,
+                max: self.max_expanded_operator_nodes,
+            });
+        }
+        Ok(())
+    }
+
+    fn from_config_value(value: &ConfigValue) -> Result<Self, SchemaError> {
+        let map = value.as_map().ok_or(SchemaError::MalformedField {
+            field: "candidate_filter",
+            expected: "object",
+        })?;
+        let defaults = Self::default();
+        let known = [
+            "min_distinct_task_solutions",
+            "min_distinct_below_root_solutions",
+            "min_expanded_operator_nodes",
+            "max_expanded_operator_nodes",
+        ];
+        for key in map.keys() {
+            if !known.contains(&key.as_str()) {
+                return Err(SchemaError::UnknownField {
+                    field: format!("candidate_filter.{key}"),
+                });
+            }
+        }
+        Self {
+            min_distinct_task_solutions: get_u32(
+                map,
+                "min_distinct_task_solutions",
+                defaults.min_distinct_task_solutions,
+            )?,
+            min_distinct_below_root_solutions: get_u32(
+                map,
+                "min_distinct_below_root_solutions",
+                defaults.min_distinct_below_root_solutions,
+            )?,
+            min_expanded_operator_nodes: get_u32(
+                map,
+                "min_expanded_operator_nodes",
+                defaults.min_expanded_operator_nodes,
+            )?,
+            max_expanded_operator_nodes: get_u32(
+                map,
+                "max_expanded_operator_nodes",
+                defaults.max_expanded_operator_nodes,
+            )?,
+        }
+        .checked()
+    }
+
+    /// Canonical, reportable representation included in the run configuration.
+    pub fn to_config_value(&self) -> ConfigValue {
+        ConfigValue::map([
+            (
+                "min_distinct_task_solutions",
+                ConfigValue::Int(self.min_distinct_task_solutions.into()),
+            ),
+            (
+                "min_distinct_below_root_solutions",
+                ConfigValue::Int(self.min_distinct_below_root_solutions.into()),
+            ),
+            (
+                "min_expanded_operator_nodes",
+                ConfigValue::Int(self.min_expanded_operator_nodes.into()),
+            ),
+            (
+                "max_expanded_operator_nodes",
+                ConfigValue::Int(self.max_expanded_operator_nodes.into()),
+            ),
+        ])
+    }
+
+    fn checked(self) -> Result<Self, SchemaError> {
+        self.validate()?;
+        Ok(self)
+    }
+}
+
 /// A validated experiment configuration (§1.3), loaded from JSON.
 ///
 /// JSON, not YAML: [`parse_json`] already exists, and a YAML parser would be a
@@ -788,7 +924,12 @@ pub struct ExperimentConfig {
     pub num_tasks: u32,
     pub num_inputs: u32,
     pub policies: Vec<Policy>,
-    pub abstraction_filters: Vec<String>,
+    /// Shared §9.3 thresholds applied to every learned-library policy.
+    ///
+    /// This is one run-level value, rather than policy-owned configuration, so
+    /// rule 6 is structural: two policies in the same run cannot silently use
+    /// different candidate filters.
+    pub candidate_filter: CandidateFilterConfig,
 
     /// `B` — maximum logical candidate rank allowed for one task search (§5.6).
     ///
@@ -830,7 +971,7 @@ impl Default for ExperimentConfig {
             // All seven conditions: a config that names no policy runs nothing,
             // and a partial default would quietly drop a condition from a run.
             policies: Policy::ALL.to_vec(),
-            abstraction_filters: Vec::new(),
+            candidate_filter: CandidateFilterConfig::default(),
             budget: 100_000,
             checkpoint_size: 25,
             library_bound: 8,
@@ -852,6 +993,7 @@ impl ExperimentConfig {
         check_range("num_inputs", self.num_inputs, 1, Some(5))?;
         check_range("max_program_depth", self.max_program_depth, 1, None)?;
         check_range("max_program_size", self.max_program_size, 1, None)?;
+        self.candidate_filter.validate()?;
 
         if self.policies.is_empty() {
             return Err(SchemaError::EmptyPolicies);
@@ -918,7 +1060,7 @@ impl ExperimentConfig {
             "num_tasks",
             "num_inputs",
             "policies",
-            "abstraction_filters",
+            "candidate_filter",
             "budget",
             "checkpoint_size",
             "library_bound",
@@ -957,25 +1099,9 @@ impl ExperimentConfig {
             }
         };
 
-        let filters = match map.get("abstraction_filters") {
-            None => defaults.abstraction_filters,
-            Some(value) => {
-                let items = value.as_list().ok_or(SchemaError::MalformedField {
-                    field: "abstraction_filters",
-                    expected: "list of strings",
-                })?;
-                items
-                    .iter()
-                    .map(|item| {
-                        item.as_str().map(str::to_owned).ok_or({
-                            SchemaError::MalformedField {
-                                field: "abstraction_filters",
-                                expected: "list of strings",
-                            }
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-            }
+        let candidate_filter = match map.get("candidate_filter") {
+            None => defaults.candidate_filter,
+            Some(value) => CandidateFilterConfig::from_config_value(value)?,
         };
 
         Self {
@@ -985,7 +1111,7 @@ impl ExperimentConfig {
             num_tasks: get_u32(map, "num_tasks", defaults.num_tasks)?,
             num_inputs: get_u32(map, "num_inputs", defaults.num_inputs)?,
             policies,
-            abstraction_filters: filters,
+            candidate_filter,
             budget: get_u64(map, "budget", defaults.budget)?,
             checkpoint_size: get_u32(map, "checkpoint_size", defaults.checkpoint_size)?,
             library_bound: get_u32(map, "library_bound", defaults.library_bound)?,
@@ -1023,10 +1149,7 @@ impl ExperimentConfig {
                         .collect(),
                 ),
             ),
-            (
-                "abstraction_filters",
-                string_list(&self.abstraction_filters),
-            ),
+            ("candidate_filter", self.candidate_filter.to_config_value()),
             ("budget", ConfigValue::Int(self.budget as i64)),
             (
                 "checkpoint_size",
@@ -1067,10 +1190,6 @@ impl ExperimentConfig {
     pub fn config_hash(&self) -> String {
         compute_config_hash(&self.to_config_value())
     }
-}
-
-fn string_list(values: &[String]) -> ConfigValue {
-    ConfigValue::List(values.iter().map(ConfigValue::str).collect())
 }
 
 fn get_str(
@@ -1396,7 +1515,12 @@ mod tests {
             num_tasks: 500,
             num_inputs: 5,
             policies: vec![Policy::Flat, Policy::ReplayC],
-            abstraction_filters: vec!["no_projections".to_owned()],
+            candidate_filter: CandidateFilterConfig {
+                min_distinct_task_solutions: 4,
+                min_distinct_below_root_solutions: 3,
+                min_expanded_operator_nodes: 2,
+                max_expanded_operator_nodes: 19,
+            },
             budget: 12_345,
             checkpoint_size: 10,
             library_bound: 16,
@@ -1461,7 +1585,10 @@ mod tests {
                 ..base.clone()
             },
             ExperimentConfig {
-                abstraction_filters: vec!["f".to_owned()],
+                candidate_filter: CandidateFilterConfig {
+                    max_expanded_operator_nodes: 19,
+                    ..base.candidate_filter
+                },
                 ..base.clone()
             },
             ExperimentConfig {

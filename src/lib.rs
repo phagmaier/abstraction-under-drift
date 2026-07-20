@@ -9,6 +9,7 @@ pub mod leverage;
 pub mod mincost;
 pub mod mine;
 pub mod operators;
+pub mod policies;
 pub mod pool;
 pub mod pricing;
 pub mod rng;

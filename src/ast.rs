@@ -13,9 +13,10 @@
 //! value-comparable.  Child order is explicit.  Serialization is via [`to_text`] /
 //! [`parse`], which round-trip exactly.
 //!
-//! An [`Abstraction`] is a learned operator *definition*: a `concept_id`, an
-//! `arity` (1–3), and a `body` AST over parameters `#0..#arity-1` (and,
-//! optionally, base variables and earlier abstractions).  Operations that must
+//! An [`Abstraction`] is a learned operator *definition*: semantic
+//! `concept_id`, normalized-body `realization_id`, an `arity` (1–3), and a
+//! `body` AST over parameters `#0..#arity-1` (and, optionally, base variables
+//! and earlier abstractions). Operations that must
 //! resolve abstraction calls — expansion, expanded cost, dependency analysis —
 //! take a [`Library`] mapping concept id → [`Abstraction`].  A library used for
 //! these operations must be dependency-closed (no dangling references) and
@@ -37,6 +38,8 @@
 //! `None`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use sha2::{Digest, Sha256};
 
 use crate::errors::{AstError, IndexError, ParseError};
 use crate::operators::{
@@ -150,10 +153,16 @@ impl<'a> Iterator for NodeIter<'a> {
     }
 }
 
-/// A learned-operator definition: `concept_id`, `arity`, `body`.
+/// A learned-operator definition: semantic concept id, realization id, arity,
+/// and body.
+///
+/// `concept_id` identifies the callable Boolean function. `realization_id`
+/// identifies this normalized implementation, including calls to other concepts;
+/// it is deliberately not part of search pricing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Abstraction {
     pub concept_id: String,
+    pub realization_id: String,
     pub arity: u32,
     pub body: Node,
 }
@@ -162,6 +171,7 @@ impl Abstraction {
     pub fn new(concept_id: impl Into<String>, arity: u32, body: Node) -> Self {
         Self {
             concept_id: concept_id.into(),
+            realization_id: compute_realization_id(arity, &body),
             arity,
             body,
         }
@@ -767,6 +777,47 @@ pub fn to_normalized_text(node: &Node) -> String {
     }
 }
 
+/// Return the AST whose rendering is [`to_normalized_text`].
+///
+/// Only base commutative primitives are reordered. Learned-call argument order
+/// remains significant because structural normalization cannot infer a learned
+/// operator's symmetry group.
+pub fn normalize(node: &Node) -> Node {
+    match node {
+        Node::Variable { .. } | Node::Parameter { .. } => node.clone(),
+        Node::PrimitiveCall { operator, children } => {
+            let mut normalized: Vec<Node> = children.iter().map(normalize).collect();
+            if operator.commutative() {
+                normalized.sort_by_key(to_normalized_text);
+            }
+            Node::primitive(*operator, normalized)
+        }
+        Node::AbstractionCall {
+            concept_id,
+            children,
+        } => Node::abstraction(concept_id.clone(), children.iter().map(normalize).collect()),
+    }
+}
+
+/// Hex length embedded in a realization id.
+pub const REALIZATION_ID_HASH_LEN: usize = 16;
+
+/// Content identity for one normalized abstraction implementation (§9.4).
+///
+/// The preimage includes the declared arity and normalized body. Calls in that
+/// body render by concept id, never by a referenced definition, so two different
+/// hierarchies implementing the same Boolean operator retain distinct lineage.
+pub fn compute_realization_id(arity: u32, body: &Node) -> String {
+    let normalized = to_normalized_text(body);
+    let digest = Sha256::digest(format!("{arity}:{normalized}").as_bytes());
+    let hex: String = digest
+        .iter()
+        .take(REALIZATION_ID_HASH_LEN.div_ceil(2))
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("r{arity}_{}", &hex[..REALIZATION_ID_HASH_LEN])
+}
+
 fn join_children(children: &[Node], render: fn(&Node) -> String) -> String {
     children.iter().map(render).collect::<Vec<_>>().join(", ")
 }
@@ -1346,6 +1397,39 @@ mod tests {
         assert_eq!(
             to_normalized_text(&not(and(var(1), var(0)))),
             "NOT(AND(x0, x1))"
+        );
+    }
+
+    #[test]
+    fn equivalent_hierarchical_definitions_have_one_concept_and_two_realizations() {
+        let identity = Abstraction::new("identity", 1, not(not(param(0))));
+        let mut library = Library::new();
+        library.insert("identity".to_owned(), identity);
+
+        let flat_body = and(param(0), param(1));
+        let hierarchical_body = and(Node::abstraction("identity", vec![param(0)]), param(1));
+        let flat_id = crate::operators::compute_concept_id(
+            2,
+            operator_truth_table(&Abstraction::new("", 2, flat_body.clone()), &library).unwrap(),
+        )
+        .unwrap();
+        let hierarchical_id = crate::operators::compute_concept_id(
+            2,
+            operator_truth_table(
+                &Abstraction::new("", 2, hierarchical_body.clone()),
+                &library,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let flat = Abstraction::new(flat_id.clone(), 2, flat_body);
+        let hierarchical = Abstraction::new(hierarchical_id.clone(), 2, hierarchical_body);
+
+        assert_eq!(flat.concept_id, hierarchical.concept_id);
+        assert_ne!(flat.realization_id, hierarchical.realization_id);
+        assert_eq!(
+            flat.realization_id,
+            compute_realization_id(flat.arity, &flat.body)
         );
     }
 

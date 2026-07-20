@@ -73,42 +73,41 @@ built on top of it.
 
 ## Phase 3 — Learning loop
 
-### 3.1 ◐ Complete the §9.3 candidate filters
+### 3.1 ☑ Complete the §9.3 candidate filters
 
 `mine.rs` enforces: arity bounds, all parameters used, positive net utility,
-primitives never re-learned, concept-id dedup. Missing, because they need
-per-task corpus structure the miner cannot see:
+primitives never re-learned, concept-id dedup. The task-shaped checks now live
+in `policies::CandidateFilter`, which consumes `MiningResult` plus base-expanded
+per-task provenance rather than widening `MineConfig`:
 
-- [ ] occurrence in ≥3 distinct task solutions;
-- [ ] occurrence below the root in ≥2 distinct task solutions;
-- [ ] recursively expanded body ≥2 operator nodes;
-- [ ] recursively expanded body ≤20 operator nodes (configurable).
-- [ ] Decide where these live. Recommended: a `CandidateFilter` in the policy
-      layer that consumes `MiningResult` plus per-task provenance, rather than
-      widening `MineConfig` — it keeps the miner corpus-shaped and unaware of
-      tasks.
-- [ ] Thresholds are config values and must be reported. **Identical for every
-      policy** (rule 6).
-- [ ] Test: designed positive and negative cases per filter.
+- [x] occurrence in ≥3 distinct task solutions;
+- [x] occurrence below the root in ≥2 distinct task solutions;
+- [x] recursively expanded body ≥2 operator nodes;
+- [x] recursively expanded body ≤20 operator nodes (configurable).
+- [x] `CandidateFilter` is in the policy layer, so the miner remains
+      corpus-shaped and unaware of task identities.
+- [x] Thresholds are one reportable, hashed `ExperimentConfig::candidate_filter`
+      value, structurally shared by every policy (rule 6).
+- [x] Designed positive and negative cases cover every filter.
 
-### 3.2 ☐ Dependency closure on filtering (§9.5)
+### 3.2 ☑ Dependency closure on filtering (§9.5)
 
-- [ ] When a filter removes an abstraction that a later one depends on, expand it
-      inside the dependent, renormalize, and **revalidate score and identity** —
-      the concept ID may change.
-- [ ] `SearchLibrary::validate` is called before any library is priced. No
-      dangling references, ever.
+- [x] `CandidateFilter::close_dependencies` inlines a removed prerequisite into
+      each later dependent, retains the miner's commit order, and recomputes
+      semantic concept + realization identity, exact utility, use count, and
+      task-aware filters. A dependent that fails becomes removed in turn.
+- [x] `SearchLibrary::validate` runs before direct and cached pricing. No
+      dangling definitions are priced.
 
-### 3.3 ☐ Realization IDs (§9.4)
+### 3.3 ☑ Realization IDs (§9.4)
 
-Concept IDs exist (`compute_concept_id`). Realization IDs — hash of the
-normalized definition AST over base primitives and referenced concept IDs — do
-not.
+Concept IDs exist (`compute_concept_id`). Realization IDs are now the hash of
+the normalized definition AST over base primitives and referenced concept IDs.
 
-- [ ] Implement; store alongside concept ID.
-- [ ] Concept ID drives dedup/survival/death/reappearance; realization ID drives
-      dependency-depth and lineage analysis. Do not conflate them.
-- [ ] Test: two different hierarchical implementations of one concept share a
+- [x] `Abstraction::new` computes and stores `realization_id` beside `concept_id`.
+- [x] Concept IDs remain semantic for deduplication; realization IDs preserve
+      implementation/dependency lineage and stay outside the pricing hash.
+- [x] Test: flat and hierarchical implementations of one concept share a
       concept ID and differ in realization ID.
 
 ### 3.4 ☐ Stage 2 — stationary automatic-learning gate (§16)

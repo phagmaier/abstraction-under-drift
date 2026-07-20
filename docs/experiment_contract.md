@@ -143,9 +143,10 @@ preimage. Permutation-equivalent abstractions therefore share a concept id
 (spec §9.4). Arity is part of the preimage, so one bit pattern at two arities
 gives two distinct concepts.
 
-Concept identity is *semantic*. A **realization** — the particular body that
-implements a concept — is tracked separately, as `SearchLibrary` lineage
-metadata, and one concept may have many realizations.
+Concept identity is *semantic*. A **realization** — the particular normalized
+body that implements a concept — is stored beside the concept id on its
+`Abstraction` definition and may also be copied into `SearchLibrary` lineage
+metadata. One concept may have many realizations.
 
 ### Fixed operator order (enumeration contract)
 

@@ -59,7 +59,7 @@ The core project ends after a preregistered comparison of five learned-library p
 | Deterministic reference enumerator (`enumerator.rs`) | 5 | done |
 | Discovery-index pricing + cache (`pricing.rs`) | 6 | done |
 | Exact base complexity (`mincost.rs`) | 7 | done; artifacts not yet generated |
-| Abstraction miner (`mine.rs`) | 9 | done; corpus-occurrence filters pending |
+| Abstraction miner + policy-layer filtering/closure (`mine.rs`, `policies.rs`) | 9 | done |
 | Task generators | 8.2 | not started |
 | Benchmark manifests | 8.6 | not started |
 | Policies | 10 | not started |

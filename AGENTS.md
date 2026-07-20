@@ -123,9 +123,11 @@ src/
                            TargetFilter (§8.2 constraints), rejection tallies
   pool.rs         DONE ✅  oversized deduplicated pools, per-bin quotas, audit report,
                            motif-recurrence check, inspection record
+  policies.rs     PART ◐  candidate filtering + dependency closure (§9.3/§9.5);
+                           policy conditions TODO
   main.rs         PART ⬜  `aud <subcommand>` dispatcher; only `mincost` is wired,
                            the rest are reserved names that exit non-zero
-  (missing)       TODO ⬜  RANDOM control · manifests · policies · runner · metrics · stats
+  (missing)       TODO ⬜  RANDOM control · manifests · runner · metrics · stats
 
 tests/
   python_parity.rs            frozen expected values captured from the Python reference
@@ -217,12 +219,15 @@ failure → `MineError`.
   until §8.6 writes a manifest; `configs/*.json` has no field for it yet
   (`ExperimentConfig::from_json` rejects unknown fields), and
   `docs/preregistration.md` records it at §22.5, not before.
-- **Candidate validity filters are partial.** `mine.rs` enforces arity bounds,
-  all-parameters-used, positive net utility, and never re-learning a primitive.
-  The spec's corpus-occurrence thresholds (≥3 distinct task solutions, ≥2
-  below-root) and the expanded-body size cap are not implemented — they belong
-  with the policy layer, which will supply the per-task corpus structure the
-  miner currently does not see.
+- **Candidate validation is split deliberately.** `mine.rs` enforces arity
+  bounds, all-parameters-used, positive net utility, primitive exclusion, and
+  concept-id dedup. `policies::CandidateFilter` applies the task-aware
+  occurrence and recursively-expanded-size checks to base-expanded solved-task
+  provenance using the one hashed `ExperimentConfig::candidate_filter` shared
+  by every policy, then repairs rejected dependencies before activation.
+- **Identity is two-level.** `Abstraction` stores semantic `concept_id` and
+  normalized-definition `realization_id`; the latter is lineage-only and stays
+  outside the pricing hash.
 - **Stage 1 budget is frozen.** The manual gate calibrated `B=372542` against
   separate pilot pools (72.5% FLAT middle-bin solve rate) and recorded it in
   `configs/pilot.json`; see `docs/manual_leverage_gate.md`. Final manifests do

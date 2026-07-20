@@ -263,6 +263,9 @@ pub fn price_library(
     budget: u64,
     cost_model: &CostModel,
 ) -> Result<PricedLibrary, PricingError> {
+    // Library construction and pricing are separate steps, so enforce closure
+    // at the boundary too: no malformed or dangling vocabulary can be priced.
+    library.validate()?;
     validate_budget(budget)?;
     let price_hash = library_hash(library, budget, cost_model)?;
     let operator_signature = library_pricing_signature(library.operators());
@@ -439,6 +442,9 @@ impl PricingCache {
         budget: u64,
         cost_model: &CostModel,
     ) -> Result<Rc<PricedLibrary>, PricingError> {
+        // Validate even on a cache hit: a cached price for the same operator
+        // signature must not make an invalid realization silently acceptable.
+        library.validate()?;
         let expected_hash = library_hash(library, budget, cost_model)?;
         let expected_signature = library_pricing_signature(library.operators());
 
@@ -520,6 +526,33 @@ mod tests {
         assert_eq!(library_hash(&annotated, 500, &model).unwrap(), plain);
         assert_ne!(library_hash(&base(), 501, &model).unwrap(), plain);
         assert_eq!(plain.len(), 64);
+    }
+
+    #[test]
+    fn pricing_rejects_a_library_with_dangling_definitions_before_enumeration() {
+        let mut definitions = crate::abstraction::AbstractionLibrary::new();
+        definitions.insert(
+            "dangling".to_owned(),
+            crate::ast::Abstraction::new(
+                "dangling",
+                1,
+                Node::abstraction("missing", vec![Node::parameter(0)]),
+            ),
+        );
+        let library = base().with_abstractions(definitions);
+
+        assert!(matches!(
+            price_library(&library, 200, &core_cost_model()),
+            Err(PricingError::Ast(
+                crate::errors::AstError::DanglingAbstraction { .. }
+            ))
+        ));
+        assert!(matches!(
+            PricingCache::new().price(&library, 200, &core_cost_model()),
+            Err(PricingError::Ast(
+                crate::errors::AstError::DanglingAbstraction { .. }
+            ))
+        ));
     }
 
     #[test]
