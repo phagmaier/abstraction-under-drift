@@ -193,6 +193,139 @@ pub enum EnumeratorError {
     Operator(#[from] OperatorError),
 }
 
+/// A JSON document could not be parsed into a [`crate::schemas::ConfigValue`].
+///
+/// The crate carries no serde dependency (see [`crate::schemas`]), so reading a
+/// persisted artifact back goes through a hand-rolled parser and reports faults
+/// with the byte offset at which the document stopped making sense.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum JsonError {
+    #[error("unexpected end of JSON input")]
+    UnexpectedEnd,
+
+    #[error("unexpected character {found:?} at position {position}")]
+    Unexpected { position: usize, found: char },
+
+    #[error("invalid JSON number {text:?} at position {position}")]
+    InvalidNumber { position: usize, text: String },
+
+    #[error("invalid string escape at position {position}")]
+    InvalidEscape { position: usize },
+
+    #[error("trailing JSON input at position {position}")]
+    TrailingInput { position: usize },
+}
+
+/// A discovery-index pricing run was misconfigured, or its output was queried in
+/// a state that cannot answer exactly (checklist §7).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PricingError {
+    #[error("budget {budget} exceeds exact rank capacity: {max}")]
+    BudgetTooLarge { budget: u64, max: u64 },
+
+    #[error("cannot query failed pricing {library_hash}: {message}")]
+    FailedPricing {
+        library_hash: String,
+        message: String,
+    },
+
+    #[error("corrupt priced library: solved target {semantics:#06X} has unseen metadata")]
+    CorruptTable { semantics: u16 },
+
+    #[error("pricing cache metadata mismatch for {library_hash}")]
+    CacheMetadataMismatch { library_hash: String },
+
+    #[error("fresh pricing output does not match its cache key metadata")]
+    FreshPricingMetadataMismatch,
+
+    #[error(transparent)]
+    Json(#[from] JsonError),
+
+    #[error(transparent)]
+    Enumerator(#[from] EnumeratorError),
+}
+
+/// An exact base-complexity table, audit, or artifact violated an invariant
+/// (checklist §8).
+///
+/// Unlike the other error types here this one is neither `Clone` nor `PartialEq`,
+/// because artifact persistence surfaces [`std::io::Error`] directly rather than
+/// flattening it into a string and losing the OS error code.
+#[derive(Debug, Error)]
+pub enum MincostError {
+    #[error("base enumeration did not reach full coverage: {status}")]
+    IncompleteCoverage { status: String },
+
+    #[error("base enumeration retained {retained}, not {expected} semantics")]
+    RetainedCountMismatch { retained: usize, expected: usize },
+
+    #[error("reference enumeration-order version mismatch: expected {expected:?}, got {got:?}")]
+    EnumerationOrderVersionMismatch { expected: String, got: String },
+
+    #[error("base complexity tables must each contain exactly {expected} entries")]
+    TableLengthMismatch { expected: usize },
+
+    #[error("logical candidate count cannot be lower than retained semantics")]
+    LogicalCandidateCountTooLow,
+
+    #[error("maximum language cost does not match base_mincost")]
+    MaxLanguageCostMismatch,
+
+    #[error("missing base-complexity entry at truth table {truth_table:#06x}")]
+    MissingEntry { truth_table: u32 },
+
+    #[error("representative does not evaluate to truth table {truth_table:#06x}")]
+    RepresentativeMismatch { truth_table: u32 },
+
+    #[error("sample_size exceeds the number of target semantics")]
+    SampleSizeTooLarge,
+
+    #[error("fresh audit enumeration did not find truth table {truth_table:#06x}")]
+    AuditTargetNotFound { truth_table: u32 },
+
+    #[error("fresh audit enumeration disagrees at truth table {truth_table:#06x}")]
+    AuditDisagreement { truth_table: u32 },
+
+    #[error("base-complexity artifacts already exist: {path}")]
+    ArtifactExists { path: String },
+
+    #[error("unsupported base-complexity artifact schema")]
+    UnsupportedSchema,
+
+    #[error("base DSL version mismatch")]
+    DslVersionMismatch,
+
+    #[error("enumeration-order version mismatch")]
+    OrderVersionMismatch,
+
+    #[error("base-complexity artifact has no tables")]
+    MissingTables,
+
+    #[error("base-complexity artifact content hash mismatch")]
+    ContentHashMismatch,
+
+    #[error("base-complexity artifact field {field:?} is missing or has the wrong type")]
+    MalformedField { field: &'static str },
+
+    #[error("repeated exact base generation produced different content hashes")]
+    RepeatedGenerationMismatch,
+
+    #[error(transparent)]
+    Json(#[from] JsonError),
+
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+
+    #[error(transparent)]
+    Ast(#[from] AstError),
+
+    #[error(transparent)]
+    Enumerator(#[from] EnumeratorError),
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {

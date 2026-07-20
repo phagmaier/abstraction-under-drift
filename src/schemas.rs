@@ -26,7 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-use crate::errors::SchemaError;
+use crate::errors::{JsonError, SchemaError};
 use crate::operators::json_string;
 
 // ---------------------------------------------------------------------------
@@ -114,7 +114,53 @@ impl ConfigValue {
         ConfigValue::Str(value.into())
     }
 
-    fn write_canonical(&self, out: &mut String) {
+    /// Build a [`ConfigValue::List`] of integers without a cast at every element.
+    pub fn ints<I: IntoIterator<Item = i64>>(values: I) -> Self {
+        ConfigValue::List(values.into_iter().map(ConfigValue::Int).collect())
+    }
+
+    /// Borrow the map entries, or `None` if this is not a [`ConfigValue::Map`].
+    pub fn as_map(&self) -> Option<&BTreeMap<String, ConfigValue>> {
+        match self {
+            ConfigValue::Map(entries) => Some(entries),
+            _ => None,
+        }
+    }
+
+    /// Borrow the list items, or `None` if this is not a [`ConfigValue::List`].
+    pub fn as_list(&self) -> Option<&[ConfigValue]> {
+        match self {
+            ConfigValue::List(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    /// Borrow the string contents, or `None` if this is not a [`ConfigValue::Str`].
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            ConfigValue::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The integer value, or `None` if this is not a [`ConfigValue::Int`].
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            ConfigValue::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// The numeric value as `f64`, accepting either an integer or a float.
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            ConfigValue::Int(i) => Some(*i as f64),
+            ConfigValue::Float(f) => Some(*f),
+            _ => None,
+        }
+    }
+
+    fn write_json(&self, out: &mut String, item_separator: &str, key_separator: &str) {
         match self {
             ConfigValue::Null => out.push_str("null"),
             ConfigValue::Bool(true) => out.push_str("true"),
@@ -132,9 +178,9 @@ impl ConfigValue {
                 out.push('[');
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
-                        out.push_str(", ");
+                        out.push_str(item_separator);
                     }
-                    item.write_canonical(out);
+                    item.write_json(out, item_separator, key_separator);
                 }
                 out.push(']');
             }
@@ -142,11 +188,11 @@ impl ConfigValue {
                 out.push('{');
                 for (i, (key, value)) in entries.iter().enumerate() {
                     if i > 0 {
-                        out.push_str(", ");
+                        out.push_str(item_separator);
                     }
                     out.push_str(&json_string(key));
-                    out.push_str(": ");
-                    value.write_canonical(out);
+                    out.push_str(key_separator);
+                    value.write_json(out, item_separator, key_separator);
                 }
                 out.push('}');
             }
@@ -161,8 +207,26 @@ impl ConfigValue {
 /// reference implementation's and the hashes below compare equal across ports.
 pub fn canonical_config_serialization(config: &ConfigValue) -> String {
     let mut out = String::new();
-    config.write_canonical(&mut out);
+    config.write_json(&mut out, ", ", ": ");
     out
+}
+
+/// Canonical JSON with Python's *compact* separators, `(",", ":")`.
+///
+/// This is the spelling that [`crate::pricing`] and [`crate::mincost`] hash and
+/// persist: `json.dumps(obj, sort_keys=True, separators=(",", ":"),
+/// ensure_ascii=False)`.  It differs from [`canonical_config_serialization`] only
+/// in whitespace, but the two are *not* interchangeable — a hash taken over one
+/// never matches a hash taken over the other.
+pub fn canonical_compact_json(value: &ConfigValue) -> String {
+    let mut out = String::new();
+    value.write_json(&mut out, ",", ":");
+    out
+}
+
+/// SHA-256 of the compact canonical serialization of `value`.
+pub fn compact_content_hash(value: &ConfigValue) -> String {
+    hex_digest(canonical_compact_json(value).as_bytes())
 }
 
 /// SHA-256 of the canonical serialization of `config`.
@@ -185,6 +249,239 @@ fn hex_digest(bytes: &[u8]) -> String {
             let _ = write!(acc, "{b:02x}");
             acc
         })
+}
+
+// ---------------------------------------------------------------------------
+// 1.4  Minimal JSON reader
+// ---------------------------------------------------------------------------
+
+/// Parse a JSON document into a [`ConfigValue`].
+///
+/// Only enough of JSON to read back what this crate writes: no serde, matching
+/// the hand-rolled writer above.  Object keys land in a [`BTreeMap`], so a
+/// parsed document re-serialized through [`canonical_compact_json`] comes back
+/// byte-identical to the canonical form regardless of the order the keys
+/// appeared in the file — which is what makes content-hash verification on load
+/// meaningful.
+///
+/// Integers stay [`ConfigValue::Int`] and only numbers carrying a `.`, `e`, or
+/// `E` become [`ConfigValue::Float`], so integer tables survive a
+/// write/read/hash round trip exactly.
+pub fn parse_json(text: &str) -> Result<ConfigValue, JsonError> {
+    let bytes = text.as_bytes();
+    let mut position = 0;
+    let value = parse_value(bytes, &mut position)?;
+    skip_whitespace(bytes, &mut position);
+    if position != bytes.len() {
+        return Err(JsonError::TrailingInput { position });
+    }
+    Ok(value)
+}
+
+fn skip_whitespace(bytes: &[u8], position: &mut usize) {
+    while *position < bytes.len() && bytes[*position].is_ascii_whitespace() {
+        *position += 1;
+    }
+}
+
+fn peek(bytes: &[u8], position: usize) -> Result<u8, JsonError> {
+    bytes.get(position).copied().ok_or(JsonError::UnexpectedEnd)
+}
+
+fn expect(bytes: &[u8], position: &mut usize, byte: u8) -> Result<(), JsonError> {
+    if peek(bytes, *position)? != byte {
+        return Err(unexpected(bytes, *position));
+    }
+    *position += 1;
+    Ok(())
+}
+
+fn unexpected(bytes: &[u8], position: usize) -> JsonError {
+    JsonError::Unexpected {
+        position,
+        found: bytes[position] as char,
+    }
+}
+
+fn parse_value(bytes: &[u8], position: &mut usize) -> Result<ConfigValue, JsonError> {
+    skip_whitespace(bytes, position);
+    match peek(bytes, *position)? {
+        b'{' => parse_object(bytes, position),
+        b'[' => parse_array(bytes, position),
+        b'"' => Ok(ConfigValue::Str(parse_string(bytes, position)?)),
+        b't' => parse_literal(bytes, position, "true", ConfigValue::Bool(true)),
+        b'f' => parse_literal(bytes, position, "false", ConfigValue::Bool(false)),
+        b'n' => parse_literal(bytes, position, "null", ConfigValue::Null),
+        b'-' | b'0'..=b'9' => parse_number(bytes, position),
+        _ => Err(unexpected(bytes, *position)),
+    }
+}
+
+fn parse_literal(
+    bytes: &[u8],
+    position: &mut usize,
+    word: &str,
+    value: ConfigValue,
+) -> Result<ConfigValue, JsonError> {
+    if bytes[*position..].starts_with(word.as_bytes()) {
+        *position += word.len();
+        return Ok(value);
+    }
+    Err(unexpected(bytes, *position))
+}
+
+fn parse_object(bytes: &[u8], position: &mut usize) -> Result<ConfigValue, JsonError> {
+    expect(bytes, position, b'{')?;
+    let mut entries = BTreeMap::new();
+    skip_whitespace(bytes, position);
+    if peek(bytes, *position)? == b'}' {
+        *position += 1;
+        return Ok(ConfigValue::Map(entries));
+    }
+    loop {
+        skip_whitespace(bytes, position);
+        let key = parse_string(bytes, position)?;
+        skip_whitespace(bytes, position);
+        expect(bytes, position, b':')?;
+        entries.insert(key, parse_value(bytes, position)?);
+        skip_whitespace(bytes, position);
+        match peek(bytes, *position)? {
+            b',' => *position += 1,
+            b'}' => {
+                *position += 1;
+                return Ok(ConfigValue::Map(entries));
+            }
+            _ => return Err(unexpected(bytes, *position)),
+        }
+    }
+}
+
+fn parse_array(bytes: &[u8], position: &mut usize) -> Result<ConfigValue, JsonError> {
+    expect(bytes, position, b'[')?;
+    let mut items = Vec::new();
+    skip_whitespace(bytes, position);
+    if peek(bytes, *position)? == b']' {
+        *position += 1;
+        return Ok(ConfigValue::List(items));
+    }
+    loop {
+        items.push(parse_value(bytes, position)?);
+        skip_whitespace(bytes, position);
+        match peek(bytes, *position)? {
+            b',' => *position += 1,
+            b']' => {
+                *position += 1;
+                return Ok(ConfigValue::List(items));
+            }
+            _ => return Err(unexpected(bytes, *position)),
+        }
+    }
+}
+
+fn parse_string(bytes: &[u8], position: &mut usize) -> Result<String, JsonError> {
+    expect(bytes, position, b'"')?;
+    let mut out = String::new();
+    loop {
+        let byte = peek(bytes, *position)?;
+        *position += 1;
+        match byte {
+            b'"' => return Ok(out),
+            b'\\' => {
+                let escape = peek(bytes, *position)?;
+                *position += 1;
+                match escape {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{8}'),
+                    b'f' => out.push('\u{c}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => out.push(parse_unicode_escape(bytes, position)?),
+                    _ => {
+                        return Err(JsonError::InvalidEscape {
+                            position: *position - 1,
+                        });
+                    }
+                }
+            }
+            // Multi-byte UTF-8 sequences: copy the whole code point verbatim.
+            _ if byte < 0x80 => out.push(byte as char),
+            _ => {
+                let start = *position - 1;
+                while *position < bytes.len() && bytes[*position] & 0xC0 == 0x80 {
+                    *position += 1;
+                }
+                let text = std::str::from_utf8(&bytes[start..*position])
+                    .map_err(|_| JsonError::InvalidEscape { position: start })?;
+                out.push_str(text);
+            }
+        }
+    }
+}
+
+fn parse_unicode_escape(bytes: &[u8], position: &mut usize) -> Result<char, JsonError> {
+    let start = *position;
+    let code = read_hex4(bytes, position)?;
+    // A high surrogate must be followed by `\uXXXX` carrying its low half.
+    if (0xD800..0xDC00).contains(&code) {
+        if bytes.get(*position) != Some(&b'\\') || bytes.get(*position + 1) != Some(&b'u') {
+            return Err(JsonError::InvalidEscape { position: start });
+        }
+        *position += 2;
+        let low = read_hex4(bytes, position)?;
+        if !(0xDC00..0xE000).contains(&low) {
+            return Err(JsonError::InvalidEscape { position: start });
+        }
+        let combined = 0x1_0000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+        return char::from_u32(combined).ok_or(JsonError::InvalidEscape { position: start });
+    }
+    char::from_u32(code).ok_or(JsonError::InvalidEscape { position: start })
+}
+
+fn read_hex4(bytes: &[u8], position: &mut usize) -> Result<u32, JsonError> {
+    let start = *position;
+    let digits = bytes
+        .get(start..start + 4)
+        .ok_or(JsonError::UnexpectedEnd)?;
+    let text =
+        std::str::from_utf8(digits).map_err(|_| JsonError::InvalidEscape { position: start })?;
+    let code =
+        u32::from_str_radix(text, 16).map_err(|_| JsonError::InvalidEscape { position: start })?;
+    *position += 4;
+    Ok(code)
+}
+
+fn parse_number(bytes: &[u8], position: &mut usize) -> Result<ConfigValue, JsonError> {
+    let start = *position;
+    let mut is_float = false;
+    if peek(bytes, *position)? == b'-' {
+        *position += 1;
+    }
+    while let Some(&byte) = bytes.get(*position) {
+        match byte {
+            b'0'..=b'9' => {}
+            b'.' | b'e' | b'E' => is_float = true,
+            b'+' | b'-' if matches!(bytes[*position - 1], b'e' | b'E') => {}
+            _ => break,
+        }
+        *position += 1;
+    }
+    let text = std::str::from_utf8(&bytes[start..*position]).unwrap_or_default();
+    let invalid = || JsonError::InvalidNumber {
+        position: start,
+        text: text.to_owned(),
+    };
+    if is_float {
+        return text
+            .parse::<f64>()
+            .map(ConfigValue::Float)
+            .map_err(|_| invalid());
+    }
+    text.parse::<i64>()
+        .map(ConfigValue::Int)
+        .map_err(|_| invalid())
 }
 
 /// Direct dependencies whose versions are recorded in a run record.

@@ -7,10 +7,13 @@
 //! a diff here means one of the two ports drifted, not that a test needs
 //! updating.
 
+use aud::abstraction::SearchLibrary;
 use aud::enumerator::{
-    CandidateCount, EnumeratorInputs, StopStatus, enumerate_core, enumerate_programs,
+    CandidateCount, EnumeratorInputs, StopStatus, core_cost_model, enumerate_core,
+    enumerate_programs,
 };
 use aud::operators::{Operator, PRIMITIVE_OPERATORS};
+use aud::pricing::{library_hash, price_library};
 
 fn base() -> Vec<Operator> {
     PRIMITIVE_OPERATORS.to_vec()
@@ -188,4 +191,60 @@ fn the_resource_ceiling_matches_the_python_reference() {
     let result = enumerate_programs(inputs).unwrap();
     assert_eq!(result.status, StopStatus::ResourceCeilingFailure);
     assert_eq!(result.logical_candidate_rank, 10);
+}
+
+/// The pricing cache key must be byte-identical across the two ports, or a
+/// price computed by one implementation is silently invisible to the other.
+///
+/// Expected digests were produced by `aud.pricing.library_hash` over the base
+/// primitives and the core cost model.  The value depends on the *compact*
+/// separators the payload is dumped with — the operator signature itself uses
+/// `json.dumps` defaults — so this pins that distinction too.
+#[test]
+fn library_pricing_hashes_match_the_python_reference() {
+    let library = SearchLibrary::base();
+    let model = core_cost_model();
+    let expected: [(u64, &str); 3] = [
+        (
+            0,
+            "be6d0cc4036ab0a64e8c1a93a93fe8e5d746b218b4ab66d503263371a674c56e",
+        ),
+        (
+            200,
+            "3752bc7168c6c98c513d64f36a08de1c6b97daa214342c64815ea94c55989687",
+        ),
+        (
+            5_000,
+            "55366894f10ae437db6009720a8915088e135e4812608a523b93747e687e2e76",
+        ),
+    ];
+    for (budget, digest) in expected {
+        assert_eq!(
+            library_hash(&library, budget, &model).unwrap(),
+            digest,
+            "library hash at budget {budget}"
+        );
+    }
+}
+
+/// A priced table must agree with the enumeration it was built from, entry for
+/// entry, and its discovery-table hash must match the frozen Python digest.
+#[test]
+fn priced_tables_agree_with_the_reference_enumeration() {
+    let priced = price_library(&SearchLibrary::base(), 2_000, &core_cost_model()).unwrap();
+    assert_eq!(
+        priced.discovery_table_hash,
+        "b4665a664711b72753a822825800778f8c38ffdef3466fa2037e3cd82e588b3c"
+    );
+    assert_eq!(priced.retained_count, 498);
+    assert_eq!(priced.logical_candidate_count, 2_000);
+
+    let result = enumerate_core(base(), 2_000).unwrap();
+    for (&semantics, rep) in &result.representatives {
+        let price = priced.lookup(semantics).unwrap();
+        assert!(price.solved);
+        assert_eq!(price.discovery_rank, Some(u64::from(rep.discovery_rank)));
+        assert_eq!(price.language_cost, Some(u64::from(rep.language_cost)));
+        assert_eq!(price.representative_ast.as_ref(), Some(&rep.ast));
+    }
 }
