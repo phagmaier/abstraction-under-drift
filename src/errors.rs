@@ -326,6 +326,56 @@ pub enum MincostError {
     Io(#[from] std::io::Error),
 }
 
+/// Abstraction mining was misconfigured, or a mined rewrite failed to preserve
+/// its corpus (checklist §9).
+///
+/// The [`NotEquivalent`](MineError::NotEquivalent) and
+/// [`RewriteNotFaithful`](MineError::RewriteNotFaithful) variants are internal
+/// consistency faults, not user errors: the miner checks every rewrite it emits
+/// and refuses to return a library that changed a program's meaning.  Seeing one
+/// means [`crate::mine`] has a bug, which is exactly why they are hard errors
+/// rather than a silently dropped candidate.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MineError {
+    #[error("max_arity {arity} outside {min}..={max}")]
+    MaxArityOutOfRange { arity: u32, min: u32, max: u32 },
+
+    #[error("shortlist size must be positive")]
+    EmptyShortlist,
+
+    #[error("max_holes {max_holes} is below max_arity {max_arity}")]
+    HoleBudgetBelowArity { max_holes: u32, max_arity: u32 },
+
+    #[error("corpus program {index} is not a valid base program")]
+    InvalidCorpusProgram {
+        index: usize,
+        #[source]
+        source: AstError,
+    },
+
+    #[error(
+        "rewritten program {index} is not semantically equivalent: \
+         original {original:#06X}, rewritten {rewritten:#06X}"
+    )]
+    NotEquivalent {
+        index: usize,
+        original: u16,
+        rewritten: u16,
+    },
+
+    #[error("rewritten program {index} does not expand back to the original AST")]
+    RewriteNotFaithful { index: usize },
+
+    #[error("mined corpus size {rewritten} does not match the original {originals}")]
+    CorpusSizeMismatch { originals: usize, rewritten: usize },
+
+    #[error(transparent)]
+    Ast(#[from] AstError),
+
+    #[error(transparent)]
+    Operator(#[from] OperatorError),
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {

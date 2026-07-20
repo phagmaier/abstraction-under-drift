@@ -5,6 +5,7 @@ pub mod ast;
 pub mod enumerator;
 pub mod errors;
 pub mod mincost;
+pub mod mine;
 pub mod operators;
 pub mod pricing;
 pub mod schemas;
