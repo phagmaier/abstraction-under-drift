@@ -134,18 +134,24 @@ aud/
 │   ├── rng.rs
 │   ├── schemas.rs
 │   ├── errors.rs
-│   ├── taskgen.rs                  # TODO
-│   ├── benchmark.rs                # TODO
-│   ├── policies.rs                 # TODO
-│   ├── runner.rs                   # TODO
-│   ├── metrics.rs                  # TODO
+│   ├── taskgen.rs
+│   ├── benchmark.rs
+│   ├── pool.rs
+│   ├── policies.rs
+│   ├── runner.rs
+│   ├── leverage.rs                 # the Stage 1 manual gate
+│   ├── metrics.rs                  # §24 metrics over a finished run
 │   └── stats.rs                    # TODO
 ├── tests/
 │   ├── python_parity.rs            # frozen values from the Python reference
 │   ├── mining.rs
+│   ├── experiment_contract.rs
 │   └── base_complexity_artifact.rs
 ├── examples/
-│   └── mine_scale.rs
+│   ├── mine_scale.rs
+│   ├── bin_survey.rs
+│   ├── pool_probe.rs
+│   └── metrics_probe.rs
 ├── benchmarks/
 │   ├── base_complexity/
 │   ├── manifests/
@@ -1946,17 +1952,33 @@ For each run, write:
 
 ```text
 runs/<run_id>/
-├── config.json
+├── config.json           # the experiment config and the run record together
 ├── manifest.json
-├── run_metadata.json
-├── task_metrics.parquet
-├── library_events.parquet
-├── policy_failures.parquet
+├── task_metrics.jsonl
+├── library_events.jsonl  # includes every policy failure; see below
 ├── abstractions.jsonl
+├── checkpoint_costs.jsonl
 ├── pricing_index.json
-├── meta_costs.parquet
 └── logs/
 ```
+
+Written by `runner::write_run_artifacts`. Three deviations from the original
+plan, all deliberate:
+
+- **JSONL, not Parquet.** §14.1 caps dependencies at `sha2` + `thiserror`, and
+  the canonical JSON writer already exists in `schemas.rs`. Byte-level output
+  is frozen rather than at the mercy of a Parquet crate bump.
+- **No `policy_failures` file.** A failure is a *value* on the library event
+  (`LibraryOutcome::{Preserved, NoLibrary}`), not a parallel table. Rule 5 is
+  that a failed update is never silently replaced; giving failures their own
+  file would make a failed checkpoint absent from the main one.
+- **No `run_metadata.json`.** Every row carries the run id, config hash, code
+  commit, and manifest hash through the single `RunProvenance::stamp`, so a new
+  row type cannot quietly omit its provenance.
+
+`checkpoint_costs.jsonl` is the §24.7 meta-cost row: selection wall clock,
+peak RSS, candidates proposed/shortlisted/exactly scored, and pricing time.
+An existing run directory is never overwritten.
 
 ## Runner completion gate
 
@@ -2190,20 +2212,20 @@ charged_cost =
     B, otherwise
 ```
 
-- [ ] Implement exactly.
-- [ ] Store solved status separately.
-- [ ] Never interpret `B` as estimated eventual rank.
+- [x] Implement exactly.
+- [x] Store solved status separately.
+- [x] Never interpret `B` as estimated eventual rank.
 
 
 ## 24.2 Solve rate
 
-- [ ] Calculate by:
-    - [ ] policy;
-    - [ ] regime;
-    - [ ] complexity bin;
-    - [ ] stream.
-- [ ] Calculate paired solve outcomes against FLAT.
-- [ ] Preserve raw numerator and denominator.
+- [x] Calculate by:
+    - [x] policy;
+    - [x] regime;
+    - [x] complexity bin;
+    - [x] stream.
+- [x] Calculate paired solve outcomes against FLAT.
+- [x] Preserve raw numerator and denominator.
 
 
 ## 24.3 Transfer gain
@@ -2216,11 +2238,11 @@ G(p,t) =
     - log(policy_charged_cost(t) + 1)
 ```
 
-- [ ] Positive value means transfer benefit.
-- [ ] Negative value means abstraction debt.
-- [ ] Report all-task gain.
-- [ ] Report gain restricted to tasks solved by both conditions.
-- [ ] Report median and interquartile range.
+- [x] Positive value means transfer benefit.
+- [x] Negative value means abstraction debt.
+- [x] Report all-task gain.
+- [x] Report gain restricted to tasks solved by both conditions.
+- [x] Report median and interquartile range.
 
 
 ## 24.4 Cumulative regret
@@ -2232,66 +2254,84 @@ R_p(T) =
     Σ(policy_charged_cost(t) - FLAT_charged_cost(t))
 ```
 
-- [ ] Negative means less search than FLAT.
-- [ ] Calculate full-stream regret.
-- [ ] Calculate within-regime regret.
-- [ ] Produce task-indexed cumulative curves.
+- [x] Negative means less search than FLAT.
+- [x] Calculate full-stream regret.
+- [x] Calculate within-regime regret.
+- [x] Produce task-indexed cumulative curves.
 
 
 ## 24.5 Adaptation metrics
 
 At every regime boundary:
 
-- [ ] Initial shift penalty:
-    - [ ] median transfer gain over first ten tasks.
-- [ ] New-regime steady state:
-    - [ ] median transfer gain over final 25 tasks.
-- [ ] Recovery time:
-    - [ ] 20-task rolling median;
-    - [ ] within 0.1 log-cost units of final-block median;
-    - [ ] maintained for two consecutive windows.
-- [ ] Adaptation cost:
-    - [ ] cumulative regret within the regime.
-- [ ] Label steady-state metric as offline analysis.
+- [x] Initial shift penalty:
+    - [x] median transfer gain over first ten tasks.
+- [x] New-regime steady state:
+    - [x] median transfer gain over final 25 tasks.
+- [x] Recovery time:
+    - [x] 20-task rolling median;
+    - [x] within 0.1 log-cost units of final-block median;
+    - [x] maintained for two consecutive windows.
+- [x] Adaptation cost:
+    - [x] cumulative regret within the regime.
+- [x] Label steady-state metric as offline analysis.
 
 
 ## 24.6 Library dynamics
 
 At each checkpoint:
 
-- [ ] Active concept count.
-- [ ] Active concept IDs.
-- [ ] Active realization IDs.
-- [ ] Jaccard turnover.
-- [ ] Creation time.
-- [ ] Death time.
-- [ ] Reappearance time.
-- [ ] Lifetime.
-- [ ] Age at death.
-- [ ] Arity.
-- [ ] Expanded definition size.
-- [ ] Dependency depth.
-- [ ] Descendant count.
-- [ ] Compression score at promotion.
-- [ ] Corpus support count.
-- [ ] Later unseen-task use count.
-- [ ] Search weight.
+- [x] Active concept count.
+- [x] Active concept IDs.
+- [x] Active realization IDs.
+- [x] Jaccard turnover.
+- [x] Creation time.
+- [x] Death time.
+- [x] Reappearance time.
+- [x] Lifetime.
+- [x] Age at death.
+- [x] Arity.
+- [x] Expanded definition size.
+- [x] Dependency depth.
+- [x] Descendant count.
+- [x] Compression score at promotion.
+- [x] Corpus support count.
+- [x] Later unseen-task use count.
+- [x] Search weight.
 
 
 ## 24.7 Meta-cost
 
 Record:
 
-- [ ] Mining runtime per checkpoint.
-- [ ] Mining peak memory.
-- [ ] candidates or iterations examined.
-- [ ] pricing runtime per library.
-- [ ] pricing calls.
-- [ ] cache hits.
-- [ ] production enumerator runtime.
-- [ ] total wall-clock time.
-- [ ] resource-ceiling failures.
+- [x] Mining runtime per checkpoint.
+- [x] Mining peak memory.
+- [x] candidates or iterations examined.
+- [x] pricing runtime per library.
+- [x] pricing calls.
+- [x] cache hits.
+- [x] production enumerator runtime.
+- [x] total wall-clock time.
+- [x] resource-ceiling failures.
 
+
+> **Implemented in `src/metrics.rs`** (Phase 5.1). It is a pure function of a
+> finished run's rows — no enumerator, policy, or manifest in reach — so every
+> number above is recomputable from `runs/<run_id>/` alone.
+>
+> Two things worth knowing before reading a table built from it:
+>
+> - `RunIndex::new` refuses to pair conditions whose task sequences disagree, so
+>   a mispaired comparison is a `MetricsError`, not a plausible number. A run
+>   with no `FLAT` condition has no baseline and is rejected outright.
+> - `MetaCost::pricing_seconds` is charged to whichever condition first
+>   enumerated a given vocabulary. A policy that selected a library an earlier
+>   policy had already priced therefore looks free; `pricing_cache_hits` sits
+>   beside it so that is visible. `selection_seconds` and the candidate counts
+>   are never shared.
+>
+> §24.5's steady state is exposed as `steady_state_offline`, so the "uses future
+> observations" warning reaches every call site rather than living in a doc.
 
 ---
 

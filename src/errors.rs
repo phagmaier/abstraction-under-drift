@@ -700,6 +700,62 @@ pub enum RunOutputError {
     Io(#[from] std::io::Error),
 }
 
+/// A run's recorded rows cannot support the §12 metrics asked of them.
+///
+/// Every variant is a *refusal to compute a comparable number*, never a
+/// silently degraded one: a transfer gain against a missing or misaligned
+/// `FLAT` baseline, or a charged cost that contradicts §12.1, would be a
+/// plausible-looking figure with nothing behind it.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MetricsError {
+    #[error("no rows recorded for policy {policy} on stream {stream_id}")]
+    MissingCondition {
+        policy: &'static str,
+        stream_id: u32,
+    },
+
+    #[error(
+        "stream {stream_id}: policy {policy} attempted {policy_tasks} tasks but FLAT \
+         attempted {flat_tasks}; a paired comparison needs the same task sequence"
+    )]
+    UnpairedStream {
+        stream_id: u32,
+        policy: &'static str,
+        policy_tasks: usize,
+        flat_tasks: usize,
+    },
+
+    #[error(
+        "stream {stream_id} task {task_index}: policy {policy} and FLAT disagree about the \
+         task ({field}); these rows did not come from the same benchmark stream"
+    )]
+    TaskMismatch {
+        stream_id: u32,
+        task_index: usize,
+        policy: &'static str,
+        field: &'static str,
+    },
+
+    #[error(
+        "stream {stream_id} task {task_index} ({policy}): charged cost {charged} contradicts \
+         §12.1, which requires the discovery rank when solved and exactly the budget {budget} \
+         otherwise"
+    )]
+    ChargedCostViolation {
+        stream_id: u32,
+        task_index: usize,
+        policy: &'static str,
+        charged: u64,
+        budget: u64,
+    },
+
+    #[error("policy {policy} appears twice for stream {stream_id}")]
+    DuplicateCondition {
+        policy: &'static str,
+        stream_id: u32,
+    },
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {

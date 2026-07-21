@@ -40,8 +40,17 @@ seed, byte-identical output.
 
 ## Status
 
-The exact machinery is done and green. Task generation, benchmark manifests,
-policies, the continual runner, metrics, and statistics are not built yet.
+The exact machinery, task generation, benchmark manifests, all seven policies,
+the continual runner, and the §12 metrics are done and green. Statistics
+(`stats.rs` — stream-level bootstrap intervals) is the one module still to
+write, and until it exists every reported difference is a point estimate with
+no interval attached.
+
+The experiment has been run end to end at the §13.1 replication minimum —
+12 streams × 7 policies × 500 tasks in 172 s — but that run is **pilot-stage**,
+not the preregistered core run: `docs/preregistration.md` is still a skeleton,
+so no learning parameter is frozen. See `docs/full_run_report.md` for what it
+found, including a systematic failure to learn the threshold regime's motif.
 
 ```bash
 cargo test              # unit + conformance suites

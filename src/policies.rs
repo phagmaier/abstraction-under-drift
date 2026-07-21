@@ -46,7 +46,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::abstraction::{AbstractionLibrary, SearchLibrary};
+use crate::abstraction::{AbstractionLibrary, Metadata, SearchLibrary};
 use crate::ast::{
     Abstraction, Library, Node, count_operator_nodes, expand, learned_operator,
     learned_operator_with, normalize, operator_truth_table, substitute, validate_node,
@@ -59,7 +59,7 @@ use crate::mine::{
 use crate::operators::{PRIMITIVE_OPERATORS, compute_concept_id};
 use crate::rng::{Rng, Stream, stream_seed};
 use crate::runner::HistoryView;
-use crate::schemas::{CandidateFilterConfig, ExperimentConfig, Policy as PolicyName};
+use crate::schemas::{CandidateFilterConfig, ConfigValue, ExperimentConfig, Policy as PolicyName};
 use crate::taskgen::Regime;
 
 /// A solved task's representative after all abstractions active at solution time
@@ -815,14 +815,79 @@ fn rebuild_with_iterations(
     let closure = filter.close_dependencies(&mining, &filtered, provenance)?;
 
     let mut definitions = seed.clone();
-    for candidate in closure.abstractions.iter().take(keep) {
+    let promoted: Vec<&MinedAbstraction> = closure.abstractions.iter().take(keep).collect();
+    for candidate in &promoted {
         definitions.insert(
             candidate.concept_id().to_owned(),
             candidate.abstraction.clone(),
         );
     }
-    build_library(definitions)
+    Ok(build_library(definitions)?.with_lineage_metadata(lineage_metadata(&mining, &promoted)))
 }
+
+/// §12.6/§12.9 provenance for one rebuild: what the miner cost, and what each
+/// promoted concept scored at the moment it was promoted.
+///
+/// This rides on [`SearchLibrary::with_lineage_metadata`], which is excluded
+/// from the pricing hash by construction — recording it therefore cannot change
+/// a price, a rank, or a cache hit.  The utility reported per concept is the
+/// *post-closure* one from [`CandidateFilter::close_dependencies`], not the
+/// miner's pre-repair figure, because that is the score of the definition
+/// actually activated.
+fn lineage_metadata(mining: &MiningResult, promoted: &[&MinedAbstraction]) -> Metadata {
+    let totals = mining.candidate_totals();
+    let mining_costs = ConfigValue::map([
+        (
+            "candidates_proposed",
+            ConfigValue::Int(totals.proposed as i64),
+        ),
+        (
+            "candidates_shortlisted",
+            ConfigValue::Int(totals.shortlisted as i64),
+        ),
+        (
+            "candidates_exactly_scored",
+            ConfigValue::Int(totals.exactly_scored as i64),
+        ),
+        (
+            "iterations_run",
+            ConfigValue::Int(mining.iteration_stats.len() as i64),
+        ),
+    ]);
+    let promotions = ConfigValue::map(promoted.iter().map(|candidate| {
+        (
+            candidate.concept_id().to_owned(),
+            ConfigValue::map([
+                ("net_utility", ConfigValue::Int(candidate.utility.net)),
+                (
+                    "corpus_saving",
+                    ConfigValue::Int(candidate.utility.corpus_saving),
+                ),
+                (
+                    "definition_cost",
+                    ConfigValue::Int(candidate.utility.definition_cost),
+                ),
+                (
+                    "mining_corpus_uses",
+                    ConfigValue::Int(candidate.num_uses as i64),
+                ),
+                (
+                    "compression_ratio",
+                    ConfigValue::Float(candidate.compression_ratio),
+                ),
+            ]),
+        )
+    }));
+    Metadata::from([
+        (MINING_COST_KEY.to_owned(), mining_costs),
+        (PROMOTION_KEY.to_owned(), promotions),
+    ])
+}
+
+/// Lineage-metadata key holding one rebuild's miner accounting (§12.9).
+pub const MINING_COST_KEY: &str = "mining_cost";
+/// Lineage-metadata key holding per-concept promotion scores (§12.6).
+pub const PROMOTION_KEY: &str = "promotion";
 
 // ---------------------------------------------------------------------------
 // 10.1  FLAT
@@ -1410,6 +1475,7 @@ mod tests {
             original_cost: 0,
             final_cost: 0,
             compression_ratio: 1.0,
+            iteration_stats: Vec::new(),
         }
     }
 
@@ -1492,6 +1558,7 @@ mod tests {
                 original_cost: 0,
                 final_cost: 0,
                 compression_ratio: 1.0,
+                iteration_stats: Vec::new(),
             },
             provenance,
             "first".to_owned(),

@@ -44,14 +44,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 use crate::abstraction::SearchLibrary;
 use crate::ast::{Node, collect_used_abstractions, expand, to_text};
 use crate::benchmark::{BenchmarkManifest, TaskRecord};
 use crate::enumerator::CostModel;
 use crate::errors::{RunOutputError, RunnerError};
-use crate::policies::{Policy, PolicyContext, build_policy};
-use crate::pricing::{PricedLibrary, PricingCache, PricingCacheStats, TaskPrice};
+use crate::policies::{MINING_COST_KEY, PROMOTION_KEY, Policy, PolicyContext, build_policy};
+use crate::pricing::{
+    PricedLibrary, PricingCache, PricingCacheStats, TaskPrice, peak_memory_bytes,
+};
 use crate::schemas::{
     ConfigValue, ExperimentConfig, Policy as PolicyName, RunRecord, canonical_compact_json,
     canonical_config_serialization,
@@ -338,6 +341,12 @@ pub struct LibraryEvent {
 }
 
 /// One row of `abstractions.jsonl`: an active concept at a checkpoint.
+///
+/// The structural fields (arity, expanded size, dependency depth, descendants,
+/// search weight) are §12.6's per-checkpoint library snapshot. Everything §12.6
+/// asks for that is a *history* rather than a snapshot — creation, death,
+/// reappearance, lifetime, Jaccard turnover, later use count — is derived from
+/// the sequence of these rows by [`crate::metrics`], not recorded here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AbstractionRecord {
     pub stream_id: u32,
@@ -348,6 +357,20 @@ pub struct AbstractionRecord {
     pub arity: u32,
     pub definition: String,
     pub expanded_operator_nodes: u32,
+    /// Abstraction-call nesting beneath this definition: `0` for a body of pure
+    /// primitives, `1` when it calls another learned concept, and so on.
+    pub dependency_depth: u32,
+    /// Every learned concept this definition transitively depends on.
+    pub descendants: Vec<String>,
+    /// The operator's call weight under the run's cost model — what one use of
+    /// this concept adds to a candidate's language cost during search.
+    pub search_weight: u32,
+    /// Exact MDL net utility at the checkpoint that promoted this concept, when
+    /// the policy mined it here. `None` on every later checkpoint the concept
+    /// merely stays active for, and for a handcrafted (`ORACLE`) library.
+    pub promotion_net_utility: Option<i64>,
+    /// Call sites the promoting rewrite introduced into the mining corpus.
+    pub promotion_corpus_uses: Option<u64>,
 }
 
 /// One row of `task_metrics.jsonl`.
@@ -412,6 +435,42 @@ impl PricedLibrarySummary {
     }
 }
 
+/// One row of `checkpoint_costs.jsonl`: what choosing a library cost (§12.9).
+///
+/// Representation quality and the cost of *choosing* a representation are
+/// separate outcomes, so this is recorded for every checkpoint of every policy
+/// — including the ones that never mine. `FLAT`'s near-zero row is the baseline
+/// the learned policies' overhead is read against, which is only meaningful if
+/// it is measured the same way rather than assumed.
+///
+/// `selection_seconds` covers the whole `library_for_next_block` call, which is
+/// where mining happens; the candidate counts come back from the miner through
+/// the selected library's (unpriced) lineage metadata. Pricing is timed
+/// separately because it is charged to the library, not to the policy: two
+/// policies that select the same vocabulary share one cache entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckpointCost {
+    pub stream_id: u32,
+    pub policy: PolicyName,
+    pub checkpoint: usize,
+    /// Wall-clock seconds inside the policy's selection call — mining included.
+    pub selection_seconds: f64,
+    /// Wall-clock seconds spent pricing the selection, `0.0` on a cache hit.
+    pub pricing_seconds: f64,
+    /// Whether this checkpoint asked the pricing cache for a library at all.
+    pub priced: bool,
+    /// Whether that request was served from cache rather than re-enumerated.
+    pub pricing_cache_hit: bool,
+    /// Process peak RSS after the checkpoint, when the platform reports it.
+    pub peak_memory_bytes: Option<u64>,
+    /// Candidate bodies the miner proposed, if the policy mined here.
+    pub candidates_proposed: Option<u64>,
+    /// Candidates that survived the cheap estimate into the shortlist.
+    pub candidates_shortlisted: Option<u64>,
+    /// Candidates scored exactly, by rewriting the corpus.
+    pub candidates_exactly_scored: Option<u64>,
+}
+
 /// Everything one policy produced over one stream.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamOutcome {
@@ -421,6 +480,8 @@ pub struct StreamOutcome {
     pub library_events: Vec<LibraryEvent>,
     pub abstractions: Vec<AbstractionRecord>,
     pub priced_libraries: Vec<PricedLibrarySummary>,
+    /// Per-checkpoint meta-cost (§12.9).
+    pub checkpoint_costs: Vec<CheckpointCost>,
     /// Cumulative cache accounting after this stream; §12.9 meta-cost input.
     pub cache_stats: PricingCacheStats,
 }
@@ -454,7 +515,12 @@ pub fn run_stream(
     let mut library_events = Vec::new();
     let mut abstractions = Vec::new();
     let mut priced_libraries: Vec<PricedLibrarySummary> = Vec::new();
+    let mut checkpoint_costs: Vec<CheckpointCost> = Vec::new();
     let mut active: Option<Active> = None;
+    // Concepts active at the previous checkpoint, so that a promotion score is
+    // attributed to the block that promoted the concept and not repeated by
+    // every later block that merely keeps carrying it.
+    let mut active_before: BTreeSet<String> = BTreeSet::new();
     // Only ever used to expand the (absent) representative of an unsolved task.
     let base_fallback = SearchLibrary::base();
 
@@ -463,8 +529,9 @@ pub fn run_stream(
         // 1. Select. The view stops at this block's first task, so the policy
         //    cannot see anything the library it returns will be asked to solve.
         let view = history.view(checkpoint, config.checkpoint_size)?;
-        let (next, mut outcome, summary) =
+        let (next, mut outcome, summary, cost) =
             select_library(policy, &view, checkpoint, config, cache, active.as_ref());
+        checkpoint_costs.push(cost.into_record(stream_id, policy.name(), checkpoint));
         // A failure with nothing to fall back on is the §17 case: the block
         // runs with no library and every task consumes the full budget.
         if next.is_none()
@@ -505,14 +572,19 @@ pub fn run_stream(
             logical_candidate_count: candidates,
             retained_count: retained,
         });
+        let mut active_now: BTreeSet<String> = BTreeSet::new();
         if let Some(current) = &active {
-            abstractions.extend(abstraction_records(
+            let records = abstraction_records(
                 stream_id,
                 policy.name(),
                 checkpoint,
                 &current.library,
-            )?);
+                &active_before,
+            )?;
+            active_now.extend(records.iter().map(|record| record.concept_id.clone()));
+            abstractions.extend(records);
         }
+        active_before = active_now;
 
         // 2. Execute. Every task in the block is charged against one price.
         let start = checkpoint * config.checkpoint_size;
@@ -572,6 +644,7 @@ pub fn run_stream(
         library_events,
         abstractions,
         priced_libraries,
+        checkpoint_costs,
         cache_stats: cache.stats(),
     })
 }
@@ -599,33 +672,56 @@ fn select_library(
     config: &RunnerConfig,
     cache: &mut PricingCache,
     current: Option<&Active>,
-) -> (Option<Active>, LibraryOutcome, Option<PricedLibrarySummary>) {
-    let selected = match policy.library_for_next_block(view, checkpoint) {
+) -> (
+    Option<Active>,
+    LibraryOutcome,
+    Option<PricedLibrarySummary>,
+    SelectionCost,
+) {
+    let mut cost = SelectionCost::default();
+    let started = Instant::now();
+    let selection = policy.library_for_next_block(view, checkpoint);
+    cost.selection_seconds = started.elapsed().as_secs_f64();
+
+    let selected = match selection {
         Ok(library) => library,
         Err(error) => {
+            cost.finish();
             return (
                 None,
                 failure_outcome(LibraryFailureKind::PolicyUpdate, error.to_string()),
                 None,
+                cost,
             );
         }
     };
+    cost.record_mining(&selected);
 
-    let priced = match cache.price_with_ceiling(
+    let hits_before = cache.stats().hits;
+    let pricing_started = Instant::now();
+    let result = cache.price_with_ceiling(
         &selected,
         config.budget,
         &config.cost_model,
         config.resource_ceiling,
-    ) {
+    );
+    cost.priced = true;
+    cost.pricing_seconds = pricing_started.elapsed().as_secs_f64();
+    cost.pricing_cache_hit = cache.stats().hits > hits_before;
+
+    let priced = match result {
         Ok(priced) => priced,
         Err(error) => {
+            cost.finish();
             return (
                 None,
                 failure_outcome(LibraryFailureKind::Pricing, error.to_string()),
                 None,
+                cost,
             );
         }
     };
+    cost.finish();
 
     let summary = PricedLibrarySummary::of(&priced);
     if let Some(failure) = &priced.failure {
@@ -639,6 +735,7 @@ fn select_library(
             None,
             failure_outcome(kind, failure.message.clone()),
             Some(summary),
+            cost,
         );
     }
 
@@ -658,6 +755,7 @@ fn select_library(
         }),
         outcome,
         Some(summary),
+        cost,
     )
 }
 
@@ -665,15 +763,88 @@ fn failure_outcome(kind: LibraryFailureKind, message: String) -> LibraryOutcome 
     LibraryOutcome::Preserved { kind, message }
 }
 
+/// Meta-cost accumulated while one checkpoint selects and prices its library.
+///
+/// Built even on the failure paths: a policy update that threw after ten
+/// seconds of mining still consumed those ten seconds, and §12.9 is an
+/// accounting of work done, not of work that paid off.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct SelectionCost {
+    selection_seconds: f64,
+    pricing_seconds: f64,
+    priced: bool,
+    pricing_cache_hit: bool,
+    peak_memory_bytes: Option<u64>,
+    candidates_proposed: Option<u64>,
+    candidates_shortlisted: Option<u64>,
+    candidates_exactly_scored: Option<u64>,
+}
+
+impl SelectionCost {
+    /// Read the miner's candidate accounting off the selection's lineage
+    /// metadata, which is excluded from the pricing hash by construction.
+    fn record_mining(&mut self, selected: &SearchLibrary) {
+        let Some(costs) = selected
+            .lineage_metadata()
+            .get(MINING_COST_KEY)
+            .and_then(ConfigValue::as_map)
+        else {
+            return;
+        };
+        let count = |key: &str| {
+            costs
+                .get(key)
+                .and_then(ConfigValue::as_int)
+                .map(|value| value.max(0) as u64)
+        };
+        self.candidates_proposed = count("candidates_proposed");
+        self.candidates_shortlisted = count("candidates_shortlisted");
+        self.candidates_exactly_scored = count("candidates_exactly_scored");
+    }
+
+    /// Sample peak RSS once the checkpoint's allocation-heavy work is over.
+    fn finish(&mut self) {
+        self.peak_memory_bytes = peak_memory_bytes();
+    }
+
+    fn into_record(self, stream_id: u32, policy: PolicyName, checkpoint: usize) -> CheckpointCost {
+        CheckpointCost {
+            stream_id,
+            policy,
+            checkpoint,
+            selection_seconds: self.selection_seconds,
+            pricing_seconds: self.pricing_seconds,
+            priced: self.priced,
+            pricing_cache_hit: self.pricing_cache_hit,
+            peak_memory_bytes: self.peak_memory_bytes,
+            candidates_proposed: self.candidates_proposed,
+            candidates_shortlisted: self.candidates_shortlisted,
+            candidates_exactly_scored: self.candidates_exactly_scored,
+        }
+    }
+}
+
 fn abstraction_records(
     stream_id: u32,
     policy: PolicyName,
     checkpoint: usize,
     library: &SearchLibrary,
+    active_before: &BTreeSet<String>,
 ) -> Result<Vec<AbstractionRecord>, RunnerError> {
     let definitions = library.abstractions();
+    let promotions = library.lineage_metadata().get(PROMOTION_KEY);
     let mut records = Vec::with_capacity(definitions.len());
     for abstraction in definitions.values() {
+        // A policy that re-selects or freezes a library hands back the same
+        // lineage metadata every block. Only the block where the concept became
+        // active promoted it; the rest are carrying it, and recording a score
+        // for them would turn one promotion into twenty.
+        let promotion = (!active_before.contains(&abstraction.concept_id))
+            .then_some(promotions)
+            .flatten()
+            .and_then(ConfigValue::as_map)
+            .and_then(|entries| entries.get(&abstraction.concept_id))
+            .and_then(ConfigValue::as_map);
         records.push(AbstractionRecord {
             stream_id,
             policy,
@@ -686,6 +857,26 @@ fn abstraction_records(
                 abstraction,
                 definitions,
             )?,
+            dependency_depth: crate::ast::dependency_depth(&abstraction.body, definitions)?,
+            descendants: crate::ast::collect_dependencies(&abstraction.body, definitions)?
+                .into_iter()
+                .collect(),
+            // The active operator list is the search vocabulary itself, so its
+            // weight is the one the enumerator actually charged — reading it
+            // from anywhere else would let the reported weight drift from the
+            // priced one.
+            search_weight: library
+                .operators()
+                .iter()
+                .find(|operator| operator.concept_id() == abstraction.concept_id)
+                .map_or(0, |operator| operator.weight()),
+            promotion_net_utility: promotion
+                .and_then(|entry| entry.get("net_utility"))
+                .and_then(ConfigValue::as_int),
+            promotion_corpus_uses: promotion
+                .and_then(|entry| entry.get("mining_corpus_uses"))
+                .and_then(ConfigValue::as_int)
+                .map(|uses| uses.max(0) as u64),
         });
     }
     Ok(records)
@@ -950,11 +1141,62 @@ impl AbstractionRecord {
             ("concept_id", ConfigValue::str(&self.concept_id)),
             ("definition", ConfigValue::str(&self.definition)),
             (
+                "dependency_depth",
+                ConfigValue::Int(i64::from(self.dependency_depth)),
+            ),
+            ("descendants", strings(self.descendants.iter())),
+            (
                 "expanded_operator_nodes",
                 ConfigValue::Int(i64::from(self.expanded_operator_nodes)),
             ),
             ("policy", ConfigValue::str(self.policy.name())),
+            (
+                "promotion_corpus_uses",
+                optional_int(self.promotion_corpus_uses),
+            ),
+            (
+                "promotion_net_utility",
+                self.promotion_net_utility
+                    .map_or(ConfigValue::Null, ConfigValue::Int),
+            ),
             ("realization_id", ConfigValue::str(&self.realization_id)),
+            (
+                "search_weight",
+                ConfigValue::Int(i64::from(self.search_weight)),
+            ),
+            ("stream_id", ConfigValue::Int(i64::from(self.stream_id))),
+        ])
+    }
+}
+
+impl CheckpointCost {
+    pub fn to_config_value(&self) -> ConfigValue {
+        ConfigValue::map([
+            (
+                "candidates_exactly_scored",
+                optional_int(self.candidates_exactly_scored),
+            ),
+            (
+                "candidates_proposed",
+                optional_int(self.candidates_proposed),
+            ),
+            (
+                "candidates_shortlisted",
+                optional_int(self.candidates_shortlisted),
+            ),
+            ("checkpoint", ConfigValue::Int(self.checkpoint as i64)),
+            ("peak_memory_bytes", optional_int(self.peak_memory_bytes)),
+            ("policy", ConfigValue::str(self.policy.name())),
+            ("priced", ConfigValue::Bool(self.priced)),
+            (
+                "pricing_cache_hit",
+                ConfigValue::Bool(self.pricing_cache_hit),
+            ),
+            ("pricing_seconds", ConfigValue::Float(self.pricing_seconds)),
+            (
+                "selection_seconds",
+                ConfigValue::Float(self.selection_seconds),
+            ),
             ("stream_id", ConfigValue::Int(i64::from(self.stream_id))),
         ])
     }
@@ -1010,6 +1252,7 @@ pub struct RunArtifactPaths {
     pub task_metrics: PathBuf,
     pub library_events: PathBuf,
     pub abstractions: PathBuf,
+    pub checkpoint_costs: PathBuf,
     pub pricing_index: PathBuf,
     pub logs: PathBuf,
 }
@@ -1041,6 +1284,7 @@ pub fn write_run_artifacts(
         task_metrics: root.join("task_metrics.jsonl"),
         library_events: root.join("library_events.jsonl"),
         abstractions: root.join("abstractions.jsonl"),
+        checkpoint_costs: root.join("checkpoint_costs.jsonl"),
         pricing_index: root.join("pricing_index.json"),
         logs,
         root,
@@ -1077,6 +1321,14 @@ pub fn write_run_artifacts(
             .streams
             .iter()
             .flat_map(|stream| stream.abstractions.iter())
+            .map(|row| provenance.stamp(row.to_config_value())),
+    )?;
+    write_jsonl(
+        &paths.checkpoint_costs,
+        artifacts
+            .streams
+            .iter()
+            .flat_map(|stream| stream.checkpoint_costs.iter())
             .map(|row| provenance.stamp(row.to_config_value())),
     )?;
 

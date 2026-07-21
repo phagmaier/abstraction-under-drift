@@ -10,43 +10,33 @@ for being too slow. It is **gone** — deleted in `d9281e2`, not archived under
 values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
-> **Status:** the exact machinery, task generation, and the seven library
-> policies are done and green (`cargo test`, 250 tests). Block execution
-> and run output landed with §11 failure handling.
+> **Status:** everything through Phase 5.1 is done and green (`cargo test`,
+> 272 tests). Per-module state is in the Layout table below; `stats.rs`
+> (Phase 5.2, §13) is the only module not yet written.
 >
-> Complete: reproducibility/versioning (`schemas.rs`), exact semantics
-> (`semantics.rs`), program AST (`ast.rs`), operators (`operators.rs`), the
-> deterministic reference enumerator (`enumerator.rs`), discovery-index pricing
-> (`pricing.rs`), the base-complexity pipeline (`mincost.rs`), seeded
-> determinism (`rng.rs`), the `SearchLibrary` container (`abstraction.rs`), the
-> greedy-MDL miner that **replaces Stitch entirely** (`mine.rs`), the hidden
-> generator ASTs and regime grammars (`taskgen.rs`), and pool generation with
-> its audit (`pool.rs`).
+> The exact base-complexity tables are frozen in `benchmarks/base_complexity/`.
+> Complexity bins were chosen at the §10.1 gate on 2026-07-20 and live in
+> `pool::SELECTED_COMPLEXITY_BINS`.
 >
-> The exact base-complexity tables exist and are frozen in
-> `benchmarks/base_complexity/`. Complexity bins were chosen at the §10.1 stage
-> gate on 2026-07-20 and live in `pool::SELECTED_COMPLEXITY_BINS`.
->
-> **Not yet built:** metrics and stats (Phase 5).
->
-> **Stage 3 pilot: run, and it found a real problem.** Under the frozen defaults
-> every learned policy loses to FLAT while ORACLE wins decisively. Read
-> `docs/pilot_report.md` before touching policies or the miner — the cause is
-> §9.3's thresholds admitting 2-node abstractions, not a bug in `mine.rs`. The
-> planted motifs are nearly absent from the solved corpus (the enumerator returns
-> the cheapest program for a truth table, not the generator's), yet MAJ is still
-> reachable *semantically* via a recursive realization. `examples/motif_probe.rs`
-> is the diagnostic; re-run it before drawing conclusions about the miner.
->
-> **Stage 1 manual leverage gate:** passed — `docs/manual_leverage_gate.md`
+> **Stage 1 manual leverage gate: passed.** `docs/manual_leverage_gate.md`
 > records the separate-pilot calibration (`B=372542`), positive transfer, debt,
-> and an approximately 0.22 h conservative release-runtime projection. `to-do.md` is the
-> ordered plan being worked through; its Phase 0 is stale (both items are done).
+> and a ~0.22 h conservative release-runtime projection.
+>
+> **Read `docs/pilot_report.md` and `docs/full_run_report.md` before touching
+> policies or the miner.** The pilot found every learned policy losing to FLAT;
+> the parameter change in `b31e410` (`N=3`, `min_expanded_operator_nodes=4`)
+> inverted that, and the 12-stream run in `docs/full_run_report.md` is the
+> current evidence. Both are **pilot-stage** results: `docs/preregistration.md`
+> is not yet filled in, so no learning parameter is frozen and no result here
+> may be reported as a core-run finding.
+>
+> `to-do.md` is the ordered plan being worked through; its Phase 0 is stale
+> (both items are done).
 
 ## Get running
 
 ```bash
-cargo test              # 250 tests: 218 unit + 3 cli + 1 artifact + 15 contract + 7 mining + 6 parity
+cargo test              # 272 tests: 238 unit + 5 cli + 1 artifact + 15 contract + 7 mining + 6 parity
 cargo test --release    # the full-universe enumeration tests are much faster here
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
@@ -63,8 +53,9 @@ aud run --config configs/pilot.json --manifest benchmarks/manifest/benchmark_man
         --streams 1 --tasks 500 --run-id pilot-s0
 ```
 
-A full 7-policy 500-task stream takes ~25 s; pricing one library at `B=372542`
-is ~260 ms. §17's escalation ladder is not needed.
+A 12-stream × 7-policy × 500-task run takes **172 s** and 1.4 GiB peak RSS
+(measured, run `phase5-full-12s`); pricing one library at `B=372542` is ~260 ms.
+§17's escalation ladder is not needed.
 
 ```bash
 cargo run --release -- mincost --help
@@ -150,9 +141,12 @@ src/
   runner.rs       DONE ✅  append-only TaskResult history, checkpoint-bounded
                            leakage-safe policy view, block execution with §11
                            failure handling, and `runs/<run_id>/` output (§14.4)
+  metrics.rs      DONE ✅  §12 metrics over finished runs: charged cost, solve
+                           rate, transfer gain, regret, adaptation, library
+                           dynamics, meta-cost
   main.rs         PART ⬜  `aud <subcommand>` dispatcher; only `mincost` is wired,
                            the rest are reserved names that exit non-zero
-  (missing)       TODO ⬜  metrics · stats
+  (missing)       TODO ⬜  stats (§13)
 
 tests/
   python_parity.rs            frozen expected values captured from the Python reference
@@ -169,6 +163,9 @@ examples/
   mine_scale.rs      miner timing probe over enumerated corpora
   bin_survey.rs      exact cost distribution + reachable targets per regime (§10.1)
   pool_probe.rs      generates a full-sized pool against the exact tables
+  motif_probe.rs     why a planted motif is or is not mined (§12.8 diagnostic)
+  price_probe.rs     pricing time and memory for one library
+  metrics_probe.rs   runs an experiment in-process and prints every §12 table
 benchmarks/base_complexity/
   base_complexity.json         the exact tables — READ-ONLY, committed in cf6f18a
   base_complexity_audit.json   cost histogram, sparse/dense costs, representatives
@@ -188,6 +185,15 @@ the bridge that turns an `Abstraction` into a callable search `Operator`.
 logical candidate rank *is* the experiment's cost unit. `pricing.rs` turns one
 enumeration run into an O(1) per-task price lookup. `mine.rs` learns new
 operators from solved programs.
+
+`metrics.rs` is the read-only end: a pure function of a finished run's rows,
+with no enumerator, policy, or manifest in reach. `RunIndex` establishes the
+comparison guarantees once — each condition appears once per stream, and every
+condition saw the same task sequence as FLAT — so no individual metric has to
+re-check them, and a mispaired run is an error rather than a plausible number.
+Charged cost is work *consumed*: an unsolved task is charged exactly `B`, never
+an estimate of what it would have cost. Because that censoring flattens real
+differences, every transfer gain is reported twice, all-tasks and both-solved.
 
 `taskgen.rs` and `pool.rs` are the task side. `taskgen.rs` owns `GenNode` — a
 second AST, separate from `ast::Node`, carrying the generator-only `XOR`/`MUX`/
@@ -245,6 +251,11 @@ failure → `MineError`.
   are wired end to end; `taskgen`, `price`, `mine`, and `analyze` are reserved
   names that exit non-zero. `aud manifest` gates on a recorded human inspection
   of the pool audit — that gate is real, not advisory.
+- **Meta-cost pricing time is shared, deliberately.** `MetaCost::pricing_seconds`
+  is charged to whichever condition first enumerated a vocabulary, so a policy
+  that selected a library an earlier policy had already priced looks free.
+  `pricing_cache_hits` sits beside it so that is visible. `selection_seconds`
+  and the candidate counts are never shared.
 - **`runs/` does not exist here.** `benchmarks/base_complexity/` does: generated
   by `aud mincost` at code commit `07aa212`, committed in `cf6f18a`, read-only
   on disk, content hash `a9eb16cc…` asserted by
@@ -288,6 +299,7 @@ failure → `MineError`.
 | `docs/preregistration.md` | Skeleton. Filled in at checklist §22.5, before the core run, never after. Do not fill it in early — the bins decision lives in code until then. |
 | `to-do.md` | The ordered implementation plan, phased and numbered. Phase 0 is stale: the CLI exists and the base tables are generated. |
 | `docs/pilot_report.md` | The Stage 3 pilot: feasibility, the compression-vs-leverage finding, and what must be frozen before the core run. |
+| `docs/full_run_report.md` | The 12-stream run. Supersedes the pilot's headline: four of five learned policies now beat FLAT, but the T collapse survived and is systematic, and stream 7 mined nothing at all. Pilot-stage, not Stage 3. |
 | `README.md` | Project-level introduction — the question, the design, the policies. |
 
 The Python-era `docs/specification.md` was **not** ported: `Abstraction Under

@@ -211,6 +211,28 @@ impl MinedAbstraction {
     }
 }
 
+/// Candidate accounting for one greedy iteration (§12.9 meta-cost).
+///
+/// The three counts are the miner's own search effort, and they are recorded
+/// rather than derived because only `proposed` is a function of the corpus:
+/// `shortlisted` depends on [`MineConfig::shortlist`] and the cheap estimate,
+/// and `exactly_scored` drops further still, since a candidate that is
+/// semantically redundant with an already-committed operator is skipped before
+/// the expensive rewrite.  A policy whose meta-search is enormous shows up here
+/// and nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IterationStats {
+    /// Distinct candidate bodies the frontier enumeration produced.
+    pub proposed: usize,
+    /// Survivors of the cheap over-estimate, after truncation to the shortlist.
+    pub shortlisted: usize,
+    /// Candidates that reached `rescore_and_rewrite` — the exact scoring step.
+    pub exactly_scored: usize,
+    /// Whether this iteration committed an abstraction.  A `false` here is the
+    /// terminating iteration: the miner stops rather than spinning.
+    pub committed: bool,
+}
+
 /// Everything a mining run produces.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MiningResult {
@@ -230,9 +252,24 @@ pub struct MiningResult {
     pub final_cost: u32,
     /// `final_cost / original_cost`; `1.0` for an empty corpus.
     pub compression_ratio: f64,
+    /// Per-iteration candidate accounting, in iteration order (§12.9).
+    pub iteration_stats: Vec<IterationStats>,
 }
 
 impl MiningResult {
+    /// Total candidates proposed, shortlisted, and exactly scored (§12.9).
+    pub fn candidate_totals(&self) -> IterationStats {
+        self.iteration_stats
+            .iter()
+            .fold(IterationStats::default(), |mut total, iteration| {
+                total.proposed += iteration.proposed;
+                total.shortlisted += iteration.shortlisted;
+                total.exactly_scored += iteration.exactly_scored;
+                total.committed |= iteration.committed;
+                total
+            })
+    }
+
     /// Index the learned abstractions by concept id.
     pub fn by_concept_id(&self) -> BTreeMap<&str, &MinedAbstraction> {
         self.abstractions
@@ -665,9 +702,15 @@ pub fn mine_with_seed(
         seen.insert(semantic_key(abstraction.arity, truth_table));
     }
 
+    let mut iteration_stats: Vec<IterationStats> = Vec::new();
+
     for _ in 0..config.iterations {
         let cost_before = corpus_cost(&current);
         let candidates = propose(&current, config.max_arity, config.max_holes);
+        let mut stats = IterationStats {
+            proposed: candidates.len(),
+            ..IterationStats::default()
+        };
 
         // Cheap pre-rank: assume every occurrence is realized.  This only ever
         // over-states utility, so nothing that deserves the shortlist misses it.
@@ -684,6 +727,7 @@ pub fn mine_with_seed(
         // Descending utility; ties by the deterministic candidate key.
         shortlisted.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         shortlisted.truncate(config.shortlist);
+        stats.shortlisted = shortlisted.len();
 
         let mut best: Option<(MinedAbstraction, Vec<Node>)> = None;
         for (_, key, body, arity) in shortlisted {
@@ -704,6 +748,7 @@ pub fn mine_with_seed(
             let concept_id = compute_concept_id(arity, truth_table)?;
             let abstraction = Abstraction::new(concept_id.clone(), arity, body);
 
+            stats.exactly_scored += 1;
             let (utility, uses, rewritten) = rescore_and_rewrite(&current, &abstraction);
             if utility.net < config.min_utility {
                 // Did not pay for itself once overlaps were accounted for.
@@ -748,9 +793,13 @@ pub fn mine_with_seed(
         }
 
         let Some((winner, rewritten)) = best else {
-            // No compressive abstraction remains; stop rather than spin.
+            // No compressive abstraction remains; stop rather than spin.  The
+            // iteration is still recorded: the search effort was spent.
+            iteration_stats.push(stats);
             break;
         };
+        stats.committed = true;
+        iteration_stats.push(stats);
         library.insert(winner.concept_id().to_owned(), winner.abstraction.clone());
         validate_abstraction(&winner.abstraction, &library)?;
         seen.insert(semantic_key(winner.arity(), winner.operator.truth_table()));
@@ -773,6 +822,7 @@ pub fn mine_with_seed(
         original_cost,
         final_cost,
         compression_ratio: ratio(final_cost, original_cost),
+        iteration_stats,
     })
 }
 

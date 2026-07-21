@@ -298,25 +298,49 @@ sign (`N=3, min=4`: FROZEN-C 352, HISTORY-C/REPLAY-C 338).
 
 ## Phase 5 — Metrics and statistics (§12, §13)
 
-### 5.1 ☐ `src/metrics.rs`
+### 5.1 ☑ `src/metrics.rs`
 
-- [ ] Charged cost `C*` (§12.1) — rank if solved by B, else B. This is work
+- [x] Charged cost `C*` (§12.1) — rank if solved by B, else B. This is work
       actually consumed, **not** an estimate of an unsolved target's true rank.
-- [ ] Solve rate by policy × regime × exact base-complexity bin, plus paired
-      outcomes vs FLAT (§12.2).
-- [ ] Transfer gain `G = log(C*_FLAT + 1) − log(C*_p + 1)` (§12.3). Report the
+      `validate_charged_costs` re-derives every recorded cost from the rule.
+- [x] Solve rate by policy × regime × exact base-complexity bin, plus paired
+      outcomes vs FLAT (§12.2). `RunIndex` refuses to pair conditions whose task
+      sequences disagree, so a mispaired comparison is an error, not a number.
+- [x] Transfer gain `G = log(C*_FLAT + 1) − log(C*_p + 1)` (§12.3). Report the
       both-solved subset separately so budget censoring stays visible.
-- [ ] Cumulative regret (§12.4).
-- [ ] Adaptation metrics (§12.5): initial shift penalty, steady state, recovery
+      `GainReport` carries both plus the one-sided-censored count.
+- [x] Cumulative regret (§12.4) — the full per-task series, totals, and by regime.
+- [x] Adaptation metrics (§12.5): initial shift penalty, steady state, recovery
       time, adaptation cost. Label steady-state as offline-only — it uses future
-      observations and is not a signal available to the policy.
-- [ ] Library dynamics (§12.6): active count, concept + realization IDs, Jaccard
+      observations and is not a signal available to the policy. The field is
+      named `steady_state_offline` so the warning reaches every call site.
+- [x] Library dynamics (§12.6): active count, concept + realization IDs, Jaccard
       turnover, creation/death/reappearance, lifetime, arity, expanded size,
       dependency depth, promotion score, use count, search weight.
-- [ ] Meta-cost (§12.9): mining time and peak memory per checkpoint; candidates
+- [x] Meta-cost (§12.9): mining time and peak memory per checkpoint; candidates
       proposed/shortlisted/exactly scored; pricing call count and time; total
       runtime. **A policy needing enormous meta-search is not "computationally
       superior" without this disclosed.**
+
+Instrumentation this required, landed with it: `mine::IterationStats` counts
+candidates per iteration; the rebuild pipeline attaches those counts and each
+concept's post-closure promotion utility to the selected library's *lineage*
+metadata (excluded from the pricing hash, so no price or rank moves); and the
+runner records `AbstractionRecord::{dependency_depth, descendants,
+search_weight, promotion_net_utility, promotion_corpus_uses}` plus a new
+`checkpoint_costs.jsonl`. A promotion score is attributed only to the block in
+which the concept became active — a frozen or re-selected library hands back the
+same metadata every block, and recording it each time would turn one promotion
+into twenty. `cargo run --release --example metrics_probe` prints every §12
+table from a real short run.
+
+**Exercised on a 12-stream run** (`docs/full_run_report.md`, run id
+`phase5-full-12s`): 12 streams x 7 policies x 500 tasks in 172 s, zero library
+failures in 1,680 checkpoints. It surfaced three things the pilot could not —
+the T collapse survives the `N=3` fix and is systematic (10 of 12 streams for
+every learned policy), library size predicts damage monotonically, and stream 7
+mined nothing at all for three policies across 20 checkpoints. Read that report
+before Phase 6.
 
 ### 5.2 ☐ `src/stats.rs`
 
@@ -331,6 +355,31 @@ sign (`N=3, min=4`: FROZEN-C 352, HISTORY-C/REPLAY-C 338).
 - [ ] Spearman rank correlation for §12.7.
 - [ ] Holm correction if formal tests are reported across the primary contrasts —
       but effect sizes and intervals lead the write-up, not p-values.
+
+---
+
+### 5.3 ☐ Root-cause the stream-7 mining blackout
+
+`docs/full_run_report.md` §4: on stream 7 FROZEN-C, APPEND-C, and HISTORY-C ran
+all 20 checkpoints with an empty library and scored identically to FLAT. Not an
+error — zero recorded failures, and FLAT solves 289/500 on that stream, the most
+of any. **A replicate that silently contributes an exact zero to every contrast
+is worth 8% of the evidence at n=12, and the core run will lose them the same
+way unless this is understood.**
+
+- [ ] Test the §4 hypothesis: the greedy miner commits the single
+      highest-utility candidate per iteration, and on a large diverse corpus
+      that candidate is a small general pattern that
+      `min_expanded_operator_nodes=4` then rejects — leaving the iteration with
+      nothing, repeatedly. HISTORY-C (whole history) found nothing where
+      WINDOW-C (recent window only) found something, which is backwards unless
+      corpus size is the mechanism.
+- [ ] Decide whether an empty library across a whole stream should be a
+      recorded *condition* rather than an ordinary result, so it cannot be
+      mistaken for a policy that legitimately chose to stay flat.
+- [ ] Fix before freezing, not after. Re-tuning `min_expanded_operator_nodes`
+      on the strength of this run is still permitted at pilot stage (§16), but
+      each round spends the licence — see 6.1.
 
 ---
 

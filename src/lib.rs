@@ -6,6 +6,7 @@ pub mod benchmark;
 pub mod enumerator;
 pub mod errors;
 pub mod leverage;
+pub mod metrics;
 pub mod mincost;
 pub mod mine;
 pub mod operators;
