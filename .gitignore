@@ -1,2 +1,10 @@
 /target
 rewrite.md
+
+# Run outputs: regenerate with `aud run`; too large and too numerous to track.
+/runs
+
+# Pilot benchmark manifest (3.7 MB, deterministic). Regenerate with:
+#   aud manifest --seed 20260720 --streams 12 --inspected-by ... --note ...
+# Its hash is recorded in docs/pilot_report.md, which is the verification.
+/benchmarks/manifest

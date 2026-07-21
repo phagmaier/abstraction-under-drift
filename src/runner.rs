@@ -47,10 +47,10 @@ use std::rc::Rc;
 
 use crate::abstraction::SearchLibrary;
 use crate::ast::{Node, collect_used_abstractions, expand, to_text};
-use crate::benchmark::TaskRecord;
+use crate::benchmark::{BenchmarkManifest, TaskRecord};
 use crate::enumerator::CostModel;
 use crate::errors::{RunOutputError, RunnerError};
-use crate::policies::Policy;
+use crate::policies::{Policy, PolicyContext, build_policy};
 use crate::pricing::{PricedLibrary, PricingCache, PricingCacheStats, TaskPrice};
 use crate::schemas::{
     ConfigValue, ExperimentConfig, Policy as PolicyName, RunRecord, canonical_compact_json,
@@ -689,6 +689,99 @@ fn abstraction_records(
         });
     }
     Ok(records)
+}
+
+// ---------------------------------------------------------------------------
+// Experiment orchestration (§11)
+// ---------------------------------------------------------------------------
+
+/// Everything needed to execute a full run: streams × policies.
+#[derive(Debug, Clone)]
+pub struct ExperimentPlan<'a> {
+    pub config: &'a ExperimentConfig,
+    pub manifest: &'a BenchmarkManifest,
+    pub run_id: String,
+    /// §17's hard per-library ceiling; `None` disables it.
+    pub resource_ceiling: Option<u64>,
+    /// Run only the first `stream_limit` streams. `None` runs all of them.
+    pub stream_limit: Option<usize>,
+    /// Attempt only the first `task_limit` tasks of each stream.
+    pub task_limit: Option<usize>,
+}
+
+/// Progress callback: `(stream_id, policy, elapsed)` after each completed pass.
+pub type ProgressFn<'a> = &'a mut dyn FnMut(&StreamOutcome, std::time::Duration);
+
+/// Execute every (stream, policy) pass of one run (§11).
+///
+/// **One [`PricingCache`] is shared across every stream and policy.** That is
+/// §17's second escalation step, and it is a pure optimization: a hit requires
+/// the full search-relevant library hash, operator signature, budget, and cost
+/// model to match, so no recorded number differs from a run with caching off.
+/// It matters most for FLAT and ORACLE, whose libraries repeat every block.
+///
+/// The task order and checkpoint indices come from the manifest, so they are
+/// identical for every policy by construction rather than by agreement.
+pub fn run_experiment(
+    plan: &ExperimentPlan<'_>,
+    progress: Option<ProgressFn<'_>>,
+) -> Result<Vec<StreamOutcome>, RunnerError> {
+    plan.config
+        .validate()
+        .map_err(|error| RunnerError::Configuration {
+            message: error.to_string(),
+        })?;
+
+    let runner_config = RunnerConfig {
+        run_id: plan.run_id.clone(),
+        budget: plan.config.budget,
+        checkpoint_size: plan.config.checkpoint_size as usize,
+        cost_model: CostModel::default(),
+        resource_ceiling: plan.resource_ceiling,
+    };
+
+    let mut cache = PricingCache::new();
+    let mut outcomes = Vec::new();
+    let mut progress = progress;
+
+    let streams = plan
+        .stream_limit
+        .map_or(plan.manifest.streams.len(), |limit| {
+            limit.min(plan.manifest.streams.len())
+        });
+    for stream in &plan.manifest.streams[..streams] {
+        let tasks = match plan.task_limit {
+            Some(limit) => &stream.tasks[..limit.min(stream.tasks.len())],
+            None => &stream.tasks[..],
+        };
+        for name in &plan.config.policies {
+            let context =
+                PolicyContext::from_config(plan.config, stream.stream_id).map_err(|error| {
+                    RunnerError::Configuration {
+                        message: error.to_string(),
+                    }
+                })?;
+            let mut policy =
+                build_policy(*name, &context).map_err(|error| RunnerError::Configuration {
+                    message: error.to_string(),
+                })?;
+
+            let started = std::time::Instant::now();
+            let outcome = run_stream(
+                policy.as_mut(),
+                tasks,
+                stream.stream_id,
+                &runner_config,
+                &mut cache,
+            )?;
+            let elapsed = started.elapsed();
+            if let Some(report) = progress.as_deref_mut() {
+                report(&outcome, elapsed);
+            }
+            outcomes.push(outcome);
+        }
+    }
+    Ok(outcomes)
 }
 
 // ---------------------------------------------------------------------------

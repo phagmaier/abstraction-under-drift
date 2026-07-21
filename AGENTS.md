@@ -27,9 +27,12 @@ not a live comparison.
 > `benchmarks/base_complexity/`. Complexity bins were chosen at the §10.1 stage
 > gate on 2026-07-20 and live in `pool::SELECTED_COMPLEXITY_BINS`.
 >
-> **Not yet built:** the end-to-end pilot (to-do 4.7), metrics, and stats. No
-> subcommand runs an experiment yet — `run` is still a reserved name, so
-> `run_stream` is reachable only from tests.
+> **Not yet built:** metrics and stats (Phase 5).
+>
+> **Stage 3 pilot: run, and it found a real problem.** Under the frozen defaults
+> every learned policy loses to FLAT while ORACLE wins decisively. Read
+> `docs/pilot_report.md` before touching policies or the miner — the cause is
+> §9.3's thresholds admitting 2-node abstractions, not a bug in `mine.rs`.
 >
 > **Stage 1 manual leverage gate:** passed — `docs/manual_leverage_gate.md`
 > records the separate-pilot calibration (`B=372542`), positive transfer, debt,
@@ -45,7 +48,19 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The binary is `aud <subcommand>`; only `mincost` is implemented.
+The binary is `aud <subcommand>`. `mincost`, `leverage-gate`, `manifest`, and
+`run` are implemented; `taskgen`, `price`, `mine`, and `analyze` are reserved
+names that exit non-zero.
+
+```bash
+aud manifest --seed 20260720 --streams 12   # prints the pool audit, writes nothing
+aud manifest ... --inspected-by WHO --note TEXT   # freezes the manifest
+aud run --config configs/pilot.json --manifest benchmarks/manifest/benchmark_manifest.json \
+        --streams 1 --tasks 500 --run-id pilot-s0
+```
+
+A full 7-policy 500-task stream takes ~25 s; pricing one library at `B=372542`
+is ~260 ms. §17's escalation ladder is not needed.
 
 ```bash
 cargo run --release -- mincost --help
@@ -222,9 +237,10 @@ failure → `MineError`.
 
 ## Known gaps (do not assume these work)
 
-- **Only one subcommand exists.** `aud mincost` is wired end to end; `taskgen`,
-  `manifest`, `price`, `mine`, `run`, and `analyze` are reserved names that exit
-  non-zero. Pool generation is reachable only through `examples/`, not the CLI.
+- **Four subcommands exist.** `mincost`, `leverage-gate`, `manifest`, and `run`
+  are wired end to end; `taskgen`, `price`, `mine`, and `analyze` are reserved
+  names that exit non-zero. `aud manifest` gates on a recorded human inspection
+  of the pool audit — that gate is real, not advisory.
 - **`runs/` does not exist here.** `benchmarks/base_complexity/` does: generated
   by `aud mincost` at code commit `07aa212`, committed in `cf6f18a`, read-only
   on disk, content hash `a9eb16cc…` asserted by
@@ -261,6 +277,7 @@ failure → `MineError`.
 | `docs/experiment_contract.md` | The frozen conventions: truth-table encoding, operator interface, concept identity, operator order, pricing hash, seeds. Verified against the Rust code during the port and enforced by `tests/experiment_contract.rs`. |
 | `docs/preregistration.md` | Skeleton. Filled in at checklist §22.5, before the core run, never after. Do not fill it in early — the bins decision lives in code until then. |
 | `to-do.md` | The ordered implementation plan, phased and numbered. Phase 0 is stale: the CLI exists and the base tables are generated. |
+| `docs/pilot_report.md` | The Stage 3 pilot: feasibility, the compression-vs-leverage finding, and what must be frozen before the core run. |
 | `README.md` | Project-level introduction — the question, the design, the policies. |
 
 The Python-era `docs/specification.md` was **not** ported: `Abstraction Under

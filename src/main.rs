@@ -7,10 +7,17 @@
 
 use std::process::ExitCode;
 
+use std::path::{Path, PathBuf};
+
+use aud::benchmark::{BenchmarkBundle, BenchmarkConfig, load_benchmark_manifest};
 use aud::leverage::{render_report, run_stage_one};
 use aud::mincost::{
     self, ARTIFACT_FILENAME, CliOptions, DEFAULT_ARTIFACT_DIRECTORY, load_base_complexity_artifact,
 };
+use aud::pool::{PoolConfig, SELECTED_COMPLEXITY_BINS, TaskPool};
+use aud::runner::{ExperimentPlan, RunArtifacts, run_experiment, write_run_artifacts};
+use aud::schemas::{ExperimentConfig, RunRecord, dependency_versions, git_commit_hash};
+use aud::taskgen::ComplexityBins;
 
 const USAGE: &str = "\
 usage: aud <subcommand> [options]
@@ -18,14 +25,44 @@ usage: aud <subcommand> [options]
 Subcommands:
   mincost        Generate immutable exact base-complexity tables
   leverage-gate  Run the manual leverage/debt stop-go gate
+  manifest       Generate a task pool and freeze a benchmark manifest
+  run            Run a continual-learning experiment
   taskgen        Generate structured task streams (not yet implemented)
-  manifest  Build benchmark manifests (not yet implemented)
-  price     Price tasks under a search library (not yet implemented)
-  mine      Mine abstractions from solved programs (not yet implemented)
-  run       Run a continual-learning experiment (not yet implemented)
-  analyze   Analyze completed experiment runs (not yet implemented)";
+  price          Price tasks under a search library (not yet implemented)
+  mine           Mine abstractions from solved programs (not yet implemented)
+  analyze        Analyze completed experiment runs (not yet implemented)";
 
-const FUTURE_SUBCOMMANDS: [&str; 6] = ["taskgen", "manifest", "price", "mine", "run", "analyze"];
+const FUTURE_SUBCOMMANDS: [&str; 4] = ["taskgen", "price", "mine", "analyze"];
+
+const MANIFEST_USAGE: &str = "\
+usage: aud manifest [options]
+
+Generates a task pool, prints its audit report, and — only once a human has
+inspected that report — freezes a benchmark manifest (§8.6).
+
+Options:
+  --seed N            Pool/stream master seed (default 20260720)
+  --streams N         Streams in the manifest (default 12, the §13.1 minimum)
+  --output DIR        Where to write the manifest (default benchmarks/manifest)
+  --inspected-by WHO  Records who reviewed the audit sample. Required to write.
+  --note TEXT         Free-text inspection findings. Required to write.
+
+Without --inspected-by and --note this prints the audit report and writes
+nothing: \"not yet inspected\" is a gate, not a warning.";
+
+const RUN_USAGE: &str = "\
+usage: aud run --manifest PATH [options]
+
+Executes every (stream, policy) pass of a run and writes runs/<run_id>/.
+
+Options:
+  --config PATH   Experiment config JSON (default configs/pilot.json)
+  --manifest PATH Benchmark manifest JSON (required)
+  --output DIR    Runs root (default runs)
+  --run-id ID     Run identifier and output directory name (default: timestamp)
+  --streams N     Run only the first N streams
+  --tasks N       Attempt only the first N tasks per stream
+  --resource-ceiling N  §17 hard per-library logical-candidate ceiling";
 
 fn main() -> ExitCode {
     dispatch(std::env::args().skip(1).collect())
@@ -44,6 +81,8 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         }
         "mincost" => run_mincost(remaining),
         "leverage-gate" => run_leverage_gate(remaining),
+        "manifest" => run_manifest(remaining),
+        "run" => run_experiment_cli(remaining),
         command if FUTURE_SUBCOMMANDS.contains(&command) => {
             eprintln!("aud {command}: not yet implemented");
             ExitCode::FAILURE
@@ -141,6 +180,293 @@ fn run_leverage_gate(arguments: &[String]) -> ExitCode {
     }
 }
 
+/// `aud manifest` — generate a pool, print its audit, and gate on inspection.
+fn run_manifest(arguments: &[String]) -> ExitCode {
+    let mut seed: u64 = 20_260_720;
+    let mut streams: usize = 12;
+    let mut output = PathBuf::from("benchmarks/manifest");
+    let mut inspected_by: Option<String> = None;
+    let mut note: Option<String> = None;
+
+    let mut index = 0;
+    while index < arguments.len() {
+        let take = |index: usize, what: &str| -> Option<String> {
+            arguments.get(index + 1).cloned().or_else(|| {
+                eprintln!("aud manifest: {what} requires a value");
+                None
+            })
+        };
+        match arguments[index].as_str() {
+            "--help" | "-h" => {
+                println!("{MANIFEST_USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "--seed" => match take(index, "--seed").map(|v| v.parse()) {
+                Some(Ok(value)) => seed = value,
+                _ => return ExitCode::from(2),
+            },
+            "--streams" => match take(index, "--streams").map(|v| v.parse()) {
+                Some(Ok(value)) => streams = value,
+                _ => return ExitCode::from(2),
+            },
+            "--output" => match take(index, "--output") {
+                Some(value) => output = PathBuf::from(value),
+                None => return ExitCode::from(2),
+            },
+            "--inspected-by" => match take(index, "--inspected-by") {
+                Some(value) => inspected_by = Some(value),
+                None => return ExitCode::from(2),
+            },
+            "--note" => match take(index, "--note") {
+                Some(value) => note = Some(value),
+                None => return ExitCode::from(2),
+            },
+            other => {
+                eprintln!("aud manifest: unknown option {other}");
+                eprintln!("\n{MANIFEST_USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+        index += 2;
+    }
+
+    let path = Path::new(DEFAULT_ARTIFACT_DIRECTORY).join(ARTIFACT_FILENAME);
+    let tables = match load_base_complexity_artifact(&path) {
+        Ok(tables) => tables,
+        Err(error) => {
+            eprintln!("aud manifest: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let bins = match ComplexityBins::new(SELECTED_COMPLEXITY_BINS.to_vec()) {
+        Ok(bins) => bins,
+        Err(error) => {
+            eprintln!("aud manifest: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let pool = match TaskPool::generate(seed, &bins, &tables.mincost, PoolConfig::default()) {
+        Ok(pool) => pool,
+        Err(error) => {
+            eprintln!("aud manifest: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut audit = pool.audit();
+    if let Err(error) = audit.verify() {
+        eprintln!("aud manifest: {error}");
+        return ExitCode::FAILURE;
+    }
+    println!("{}", audit.render_report());
+
+    let (Some(inspected_by), Some(note)) = (inspected_by, note) else {
+        println!(
+            "\nNot written: pass --inspected-by and --note once the sample above has been reviewed."
+        );
+        return ExitCode::SUCCESS;
+    };
+    audit.record_inspection(inspected_by, note);
+
+    let config = BenchmarkConfig {
+        stream_count: streams,
+        ..BenchmarkConfig::default()
+    };
+    let bundle = match BenchmarkBundle::generate(seed, &pool, &audit, &tables, config) {
+        Ok(bundle) => bundle,
+        Err(error) => {
+            eprintln!("aud manifest: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match aud::benchmark::write_benchmark_artifacts(&bundle, &output) {
+        Ok(paths) => {
+            println!("\nmanifest  {}", paths.manifest_path.display());
+            println!("audit     {}", paths.audit_path.display());
+            println!("hash      {}", bundle.manifest.manifest_hash());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("aud manifest: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `aud run` — execute a continual-learning experiment (§11).
+fn run_experiment_cli(arguments: &[String]) -> ExitCode {
+    let mut config_path = PathBuf::from("configs/pilot.json");
+    let mut manifest_path: Option<PathBuf> = None;
+    let mut output = PathBuf::from("runs");
+    let mut run_id: Option<String> = None;
+    let mut stream_limit: Option<usize> = None;
+    let mut task_limit: Option<usize> = None;
+    let mut resource_ceiling: Option<u64> = None;
+
+    let mut index = 0;
+    while index < arguments.len() {
+        let take = |index: usize, what: &str| -> Option<String> {
+            arguments.get(index + 1).cloned().or_else(|| {
+                eprintln!("aud run: {what} requires a value");
+                None
+            })
+        };
+        match arguments[index].as_str() {
+            "--help" | "-h" => {
+                println!("{RUN_USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "--config" => match take(index, "--config") {
+                Some(value) => config_path = PathBuf::from(value),
+                None => return ExitCode::from(2),
+            },
+            "--manifest" => match take(index, "--manifest") {
+                Some(value) => manifest_path = Some(PathBuf::from(value)),
+                None => return ExitCode::from(2),
+            },
+            "--output" => match take(index, "--output") {
+                Some(value) => output = PathBuf::from(value),
+                None => return ExitCode::from(2),
+            },
+            "--run-id" => match take(index, "--run-id") {
+                Some(value) => run_id = Some(value),
+                None => return ExitCode::from(2),
+            },
+            "--streams" => match take(index, "--streams").map(|v| v.parse()) {
+                Some(Ok(value)) => stream_limit = Some(value),
+                _ => return ExitCode::from(2),
+            },
+            "--tasks" => match take(index, "--tasks").map(|v| v.parse()) {
+                Some(Ok(value)) => task_limit = Some(value),
+                _ => return ExitCode::from(2),
+            },
+            "--resource-ceiling" => match take(index, "--resource-ceiling").map(|v| v.parse()) {
+                Some(Ok(value)) => resource_ceiling = Some(value),
+                _ => return ExitCode::from(2),
+            },
+            other => {
+                eprintln!("aud run: unknown option {other}");
+                eprintln!("\n{RUN_USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+        index += 2;
+    }
+
+    let Some(manifest_path) = manifest_path else {
+        eprintln!("aud run: --manifest is required\n\n{RUN_USAGE}");
+        return ExitCode::from(2);
+    };
+
+    let config_text = match std::fs::read_to_string(&config_path) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("aud run: {}: {error}", config_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let config = match ExperimentConfig::from_json(&config_text) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("aud run: {}: {error}", config_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let manifest = match load_benchmark_manifest(&manifest_path) {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            eprintln!("aud run: {}: {error}", manifest_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let run_id = run_id.unwrap_or_else(|| {
+        format!(
+            "{}-{}",
+            config.name,
+            aud::schemas::utc_now_rfc3339()
+                .replace([':', '-'], "")
+                .replace('T', "-")
+        )
+    });
+    let plan = ExperimentPlan {
+        config: &config,
+        manifest: &manifest,
+        run_id: run_id.clone(),
+        resource_ceiling,
+        stream_limit,
+        task_limit,
+    };
+
+    eprintln!(
+        "run {run_id}: {} policies x {} streams, budget {}",
+        config.policies.len(),
+        stream_limit.unwrap_or(manifest.streams.len()),
+        config.budget
+    );
+    let started = std::time::Instant::now();
+    let mut report = |outcome: &aud::runner::StreamOutcome, elapsed: std::time::Duration| {
+        let solved = outcome.task_metrics.iter().filter(|m| m.solved).count();
+        let total = outcome.task_metrics.len();
+        let charged: u64 = outcome.task_metrics.iter().map(|m| m.charged_cost).sum();
+        let failures = outcome
+            .library_events
+            .iter()
+            .filter(|e| e.outcome.failure().is_some())
+            .count();
+        eprintln!(
+            "  stream {:>2}  {:<9}  solved {:>4}/{:<4}  charged {:>12}  failures {:>2}  {:.1?}",
+            outcome.stream_id,
+            outcome.policy.name(),
+            solved,
+            total,
+            charged,
+            failures,
+            elapsed
+        );
+    };
+
+    let outcomes = match run_experiment(&plan, Some(&mut report)) {
+        Ok(outcomes) => outcomes,
+        Err(error) => {
+            eprintln!("aud run: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    eprintln!("completed in {:.1?}", started.elapsed());
+
+    let run = match RunRecord::new(
+        &run_id,
+        git_commit_hash(),
+        config.config_hash(),
+        manifest.manifest_hash(),
+        dependency_versions(),
+        vec![config.random_seed],
+    ) {
+        Ok(run) => run,
+        Err(error) => {
+            eprintln!("aud run: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let manifest_value = manifest.to_config_value();
+    let artifacts = RunArtifacts {
+        run: &run,
+        config: &config,
+        manifest: &manifest_value,
+        streams: &outcomes,
+    };
+    match write_run_artifacts(&artifacts, &output) {
+        Ok(paths) => {
+            println!("{}", paths.root.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("aud run: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn print_usage() {
     println!("{USAGE}");
 }
@@ -161,6 +487,22 @@ mod tests {
     #[test]
     fn reserved_subcommands_are_not_usage_errors() {
         assert_eq!(dispatch(vec!["taskgen".to_owned()]), ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn implemented_subcommands_have_help() {
+        for subcommand in ["manifest", "run"] {
+            assert_eq!(
+                dispatch(vec![subcommand.to_owned(), "--help".to_owned()]),
+                ExitCode::SUCCESS,
+                "{subcommand}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_requires_a_manifest() {
+        assert_eq!(dispatch(vec!["run".to_owned()]), ExitCode::from(2));
     }
 
     #[test]

@@ -598,6 +598,9 @@ pub enum RunnerError {
     #[error("a library activated for a block could not be queried: {message}")]
     Pricing { message: String },
 
+    #[error("run configuration is not executable: {message}")]
+    Configuration { message: String },
+
     #[error(
         "inconsistent priced task: solved={solved}, discovery_rank={has_discovery_rank}, representative={has_representative}"
     )]

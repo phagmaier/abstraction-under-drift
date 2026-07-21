@@ -237,14 +237,39 @@ priced under a different one.
 one-way — out of the manifest, into results — and never reaches a policy, so
 rule 2 holds while the analysis can still slice by regime.
 
-### 4.7 ☐ End-to-end pilot (§16 Stage 3 prep)
+### 4.7 ☑ End-to-end pilot (§16 Stage 3 prep)
 
-- [ ] One stream, reduced config, all seven policies.
-- [ ] Manually inspect every artifact type.
-- [ ] Verify comparability: identical task order and checkpoint indices across
-      policies.
+- [x] One stream, reduced config, all seven policies — `aud run --streams 1
+      --tasks 500`. Full 7-policy stream runs in **24.5 s**.
+- [x] Manually inspect every artifact type — all seven present and read; see
+      `docs/pilot_report.md` §7.
+- [x] Verify comparability: identical task order and checkpoint indices across
+      policies, and the provenance quadruple on every row.
 
----
+Entry point is the **CLI**, not an example: `aud manifest` (pool → audit →
+inspection gate → frozen manifest) and `aud run` (streams × policies →
+`runs/<run_id>/`). Chosen over `examples/` so the pilot exercises the same code
+path Stage 3 will, rather than validating something that then goes unused.
+
+**The pilot found a real problem — read `docs/pilot_report.md` before Stage 3.**
+Under the frozen defaults (`N=8`, `min_expanded_operator_nodes=2`) *every*
+learned policy loses to FLAT (234–287 vs 288 solved), while ORACLE wins
+decisively (404). The miner is not at fault: it mines XOR with the same concept
+id ORACLE uses. It also mines 2-node NAND/NOR, which compress the corpus and
+widen the branching factor — §12.7's compression-vs-leverage tension as a
+first-order effect. Excluding trivial abstractions and shrinking `N` flips the
+sign (`N=3, min=4`: FROZEN-C 352, HISTORY-C/REPLAY-C 338).
+
+- [ ] **Freeze `N` and `min_expanded_operator_nodes` in the preregistration
+      before Stage 3** (6.1). They were chosen by inspecting pilot outcomes,
+      which §16 permits at this stage and rule 7 does not forbid — but only if
+      the choice is frozen *now* rather than revisited after core results.
+- [ ] Re-run the pilot on ≥3 streams before trusting any effect direction. Every
+      number in the report is a single replicate.
+- [ ] Investigate why MAJ is never mined even with T solutions in the corpus,
+      though handcrafted MAJ clearly works (ORACLE T=76, best learned T=44).
+- [ ] Reconsider the `N=16` robustness arm: larger libraries look monotonically
+      worse, so it may be probing a region already known to fail.
 
 ## Phase 5 — Metrics and statistics (§12, §13)
 
