@@ -11,7 +11,8 @@ values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
 > **Status:** the exact machinery, task generation, and the seven library
-> policies are done and green (`cargo test`, 243 tests).
+> policies are done and green (`cargo test`, 250 tests). Block execution
+> and run output landed with §11 failure handling.
 >
 > Complete: reproducibility/versioning (`schemas.rs`), exact semantics
 > (`semantics.rs`), program AST (`ast.rs`), operators (`operators.rs`), the
@@ -26,8 +27,9 @@ not a live comparison.
 > `benchmarks/base_complexity/`. Complexity bins were chosen at the §10.1 stage
 > gate on 2026-07-20 and live in `pool::SELECTED_COMPLEXITY_BINS`.
 >
-> **Not yet built:** per-block exact-cost matching, policy failure handling
-> (§11 / to-do 4.5), runner block execution, metrics, and stats.
+> **Not yet built:** the end-to-end pilot (to-do 4.7), metrics, and stats. No
+> subcommand runs an experiment yet — `run` is still a reserved name, so
+> `run_stream` is reachable only from tests.
 >
 > **Stage 1 manual leverage gate:** passed — `docs/manual_leverage_gate.md`
 > records the separate-pilot calibration (`B=372542`), positive transfer, debt,
@@ -37,7 +39,7 @@ not a live comparison.
 ## Get running
 
 ```bash
-cargo test              # 243 tests: 211 unit + 3 cli + 1 artifact + 15 contract + 7 mining + 6 parity
+cargo test              # 250 tests: 218 unit + 3 cli + 1 artifact + 15 contract + 7 mining + 6 parity
 cargo test --release    # the full-universe enumeration tests are much faster here
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
@@ -126,8 +128,9 @@ src/
   policies.rs     DONE ✅  candidate filtering + dependency closure (§9.3/§9.5),
                            the `Policy` trait, shared `PolicyContext`, and all
                            seven conditions (§10)
-  runner.rs       PART ◐  append-only TaskResult history and checkpoint-bounded,
-                           leakage-safe policy view (§11); block execution TODO
+  runner.rs       DONE ✅  append-only TaskResult history, checkpoint-bounded
+                           leakage-safe policy view, block execution with §11
+                           failure handling, and `runs/<run_id>/` output (§14.4)
   main.rs         PART ⬜  `aud <subcommand>` dispatcher; only `mincost` is wired,
                            the rest are reserved names that exit non-zero
   (missing)       TODO ⬜  metrics · stats
@@ -185,7 +188,9 @@ rather than a convention. All seven conditions draw their bounds, miner config,
 and §9.3 thresholds from one shared `PolicyContext`, so rule 6 is structural.
 `ORACLE` is the sole exception to rule 2 and is a *diagnostic*, not a learner —
 label it that way in every output table. FLAT deliberately holds no context at
-all.
+all. `run_stream` drives the §11 loop; a failed policy update or a §17 ceiling
+breach becomes a recorded `LibraryOutcome`, never a substituted library and
+never a dropped row.
 
 Two things both called "library", kept apart deliberately:
 `AbstractionLibrary` (concept id → definition, what `ast.rs` needs to expand)

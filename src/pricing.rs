@@ -263,6 +263,23 @@ pub fn price_library(
     budget: u64,
     cost_model: &CostModel,
 ) -> Result<PricedLibrary, PricingError> {
+    price_library_with_ceiling(library, budget, cost_model, None)
+}
+
+/// [`price_library`] under §17's hard per-library resource ceiling.
+///
+/// The ceiling bounds *logical candidate applications*, not wall-clock time, so
+/// a breach is as deterministic as the enumeration order itself: the same
+/// library under the same ceiling fails identically on every machine.  A breach
+/// is reported as a [`PricedLibrary`] whose `failure` is set — never as an
+/// `Err` — because §17 requires it to be a recorded policy failure that
+/// consumes the block's task budget rather than a row missing from the results.
+pub fn price_library_with_ceiling(
+    library: &SearchLibrary,
+    budget: u64,
+    cost_model: &CostModel,
+    resource_ceiling: Option<u64>,
+) -> Result<PricedLibrary, PricingError> {
     // Library construction and pricing are separate steps, so enforce closure
     // at the boundary too: no malformed or dangling vocabulary can be priced.
     library.validate()?;
@@ -270,9 +287,12 @@ pub fn price_library(
     let price_hash = library_hash(library, budget, cost_model)?;
     let operator_signature = library_pricing_signature(library.operators());
 
-    let inputs = EnumeratorInputs::new(library.operators().to_vec(), budget)
+    let mut inputs = EnumeratorInputs::new(library.operators().to_vec(), budget)
         .with_abstraction_library(library.abstractions().clone())
         .with_cost_model(cost_model.clone());
+    if let Some(ceiling) = resource_ceiling {
+        inputs = inputs.with_resource_ceiling(ceiling);
+    }
 
     let start = Instant::now();
     let result = enumerate_programs(inputs);
@@ -406,9 +426,15 @@ pub struct PricingCacheStats {
 /// Entries are handed out as [`Rc`] so a hit shares the ~1 MiB of dense tables
 /// rather than copying them, while [`PricedLibrary`]'s private fields keep the
 /// shared value immutable.
+/// The resource ceiling is **not** part of [`library_hash`], because a ceiling
+/// changes only whether an enumeration completes, never the order it enumerates
+/// in.  That makes a cache shared across two different ceilings ambiguous, so
+/// the first priced entry pins the ceiling for the cache's lifetime and a later
+/// mismatch is an error rather than a silent reuse of the wrong table.
 #[derive(Debug, Default)]
 pub struct PricingCache {
     entries: HashMap<String, Rc<PricedLibrary>>,
+    resource_ceiling: Option<Option<u64>>,
     hits: u64,
     misses: u64,
 }
@@ -431,6 +457,7 @@ impl PricingCache {
     /// Drop entries and reset accounting without touching any enumerator state.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.resource_ceiling = None;
         self.hits = 0;
         self.misses = 0;
     }
@@ -442,6 +469,34 @@ impl PricingCache {
         budget: u64,
         cost_model: &CostModel,
     ) -> Result<Rc<PricedLibrary>, PricingError> {
+        self.price_with_ceiling(library, budget, cost_model, None)
+    }
+
+    /// [`PricingCache::price`] under a §17 resource ceiling.
+    ///
+    /// Reusing one cache across policies and streams is the §17 escalation step
+    /// that makes the core run affordable, and it is a *pure* optimization: a
+    /// hit is returned only when the full search-relevant library hash, operator
+    /// signature, budget, and cost model all match, so no recorded number can
+    /// differ from a run with the cache disabled.
+    pub fn price_with_ceiling(
+        &mut self,
+        library: &SearchLibrary,
+        budget: u64,
+        cost_model: &CostModel,
+        resource_ceiling: Option<u64>,
+    ) -> Result<Rc<PricedLibrary>, PricingError> {
+        match self.resource_ceiling {
+            None => self.resource_ceiling = Some(resource_ceiling),
+            Some(pinned) if pinned != resource_ceiling => {
+                return Err(PricingError::CacheCeilingMismatch {
+                    pinned: describe_ceiling(pinned),
+                    requested: describe_ceiling(resource_ceiling),
+                });
+            }
+            Some(_) => {}
+        }
+
         // Validate even on a cache hit: a cached price for the same operator
         // signature must not make an invalid realization silently acceptable.
         library.validate()?;
@@ -465,7 +520,12 @@ impl PricingCache {
         }
 
         self.misses += 1;
-        let priced = Rc::new(price_library(library, budget, cost_model)?);
+        let priced = Rc::new(price_library_with_ceiling(
+            library,
+            budget,
+            cost_model,
+            resource_ceiling,
+        )?);
         if !matches(
             &priced,
             &expected_hash,
@@ -477,6 +537,14 @@ impl PricingCache {
         }
         self.entries.insert(expected_hash, Rc::clone(&priced));
         Ok(priced)
+    }
+}
+
+/// Render a ceiling for an error message, distinguishing "none" from a value.
+fn describe_ceiling(ceiling: Option<u64>) -> String {
+    match ceiling {
+        None => "none".to_owned(),
+        Some(value) => value.to_string(),
     }
 }
 

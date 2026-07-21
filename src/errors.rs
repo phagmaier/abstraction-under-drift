@@ -272,6 +272,12 @@ pub enum PricingError {
     #[error("pricing cache metadata mismatch for {library_hash}")]
     CacheMetadataMismatch { library_hash: String },
 
+    #[error(
+        "pricing cache is pinned to resource ceiling {pinned}, but {requested} was requested; \
+         one cache cannot serve two ceilings"
+    )]
+    CacheCeilingMismatch { pinned: String, requested: String },
+
     #[error("fresh pricing output does not match its cache key metadata")]
     FreshPricingMetadataMismatch,
 
@@ -589,6 +595,9 @@ pub enum RunnerError {
         boundary: usize,
     },
 
+    #[error("a library activated for a block could not be queried: {message}")]
+    Pricing { message: String },
+
     #[error(
         "inconsistent priced task: solved={solved}, discovery_rank={has_discovery_rank}, representative={has_representative}"
     )]
@@ -658,6 +667,24 @@ pub enum PolicyError {
 
     #[error(transparent)]
     Ast(#[from] AstError),
+}
+
+/// Persisting a run's artifacts failed (§14.4).
+///
+/// Like [`MincostError`], this type is neither `Clone` nor `PartialEq`: it
+/// surfaces [`std::io::Error`] directly rather than flattening it to a string
+/// and losing the OS error code, which is exactly what you need when a run that
+/// took hours cannot write its results.
+#[derive(Debug, Error)]
+pub enum RunOutputError {
+    #[error(
+        "run directory {path} already exists; results are an input to every \
+         downstream claim and are never overwritten"
+    )]
+    RunDirectoryExists { path: String },
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 
 /// A serialized program string could not be parsed back into an AST.

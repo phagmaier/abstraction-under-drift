@@ -195,28 +195,47 @@ Each is a rule the experiment's validity rests on:
 - [x] no policy reads regime labels or future manifest rows — structurally
       unrepresentable, since `HistoryView` yields only `TaskResult`.
 
-### 4.5 ☐ Failure handling (§11)
+### 4.5 ☑ Failure handling (§11)
 
-- [ ] On `MineError`, invalid candidate, or a library that blows the resource
+- [x] On `MineError`, invalid candidate, or a library that blows the resource
       ceiling: **preserve the previous valid library and record a failure
-      event.** Never silently substitute (rule 5).
-- [ ] A ceiling breach consumes the task budget for that block — it is a result,
-      not an excluded row.
-- [ ] Test: an induced mining failure produces a recorded event and an unchanged
-      library.
+      event.** Never silently substitute (rule 5). See `LibraryOutcome`.
+- [x] A ceiling breach consumes the task budget for that block — it is a result,
+      not an excluded row. `LibraryOutcome::NoLibrary` is that case.
+- [x] Test: an induced mining failure produces a recorded event and an unchanged
+      library; a breach at checkpoint 0 charges `B` for the whole block.
 
-### 4.6 ☐ Block execution and run output (§11, §14.4)
+§11 ("preserve the prior valid library") and §17 ("consumes the task budget for
+that block") read as if they conflict; they do not. §11 governs a failure that
+*has* a valid predecessor — `Preserved`, the block runs normally on the old
+library. §17 governs one that does not — `NoLibrary`, every task charged `B`.
+Both agree the block stays in the results.
 
-- [ ] Price the current library once per block; look up each task's rank; charge
-      `rank` if ≤B else `B`.
-- [ ] The new library activates only for the **next** block.
-- [ ] `runs/<run_id>/`: `config.json`, `manifest.json`, `task_metrics.jsonl`,
+The ceiling itself is `RunnerConfig::resource_ceiling`, bounding *logical
+candidate applications*, so a breach is as deterministic as the enumeration
+order. It is deliberately **not** in `library_hash`: a ceiling changes only
+whether an enumeration finishes, never its order. `PricingCache` therefore pins
+the first ceiling it sees and errors on a mismatch rather than serving a table
+priced under a different one.
+
+### 4.6 ☑ Block execution and run output (§11, §14.4)
+
+- [x] Price the current library once per block; look up each task's rank; charge
+      `rank` if ≤B else `B` — `run_stream`.
+- [x] The new library activates only for the **next** block.
+- [x] `runs/<run_id>/`: `config.json`, `manifest.json`, `task_metrics.jsonl`,
       `library_events.jsonl`, `abstractions.jsonl`, `pricing_index.json`,
-      `logs/`.
-- [ ] Every row carries `run_id`, `stream_id`, `policy`, `checkpoint`, config
-      hash, code commit (`schemas::git_commit_hash`), manifest hash.
-- [ ] Reuse `PricingCache` across policies/streams for identical library configs
+      `logs/`. An existing run directory is never overwritten.
+- [x] Every row carries `run_id`, `stream_id`, `policy`, `checkpoint`, config
+      hash, code commit (`schemas::git_commit_hash`), manifest hash — stamped in
+      one place (`RunProvenance::stamp`) so a new row type cannot omit one.
+- [x] Reuse `PricingCache` across policies/streams for identical library configs
       — a pure optimization that must not change any recorded number.
+
+`regime`, `complexity_bin`, and `base_mincost` are copied from the manifest into
+`task_metrics.jsonl`, where §12.2's solve-rate breakdown needs them. The flow is
+one-way — out of the manifest, into results — and never reaches a policy, so
+rule 2 holds while the analysis can still slice by regime.
 
 ### 4.7 ☐ End-to-end pilot (§16 Stage 3 prep)
 
