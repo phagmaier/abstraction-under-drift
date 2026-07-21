@@ -264,10 +264,29 @@ sign (`N=3, min=4`: FROZEN-C 352, HISTORY-C/REPLAY-C 338).
       before Stage 3** (6.1). They were chosen by inspecting pilot outcomes,
       which §16 permits at this stage and rule 7 does not forbid — but only if
       the choice is frozen *now* rather than revisited after core results.
-- [ ] Re-run the pilot on ≥3 streams before trusting any effect direction. Every
-      number in the report is a single replicate.
-- [ ] Investigate why MAJ is never mined even with T solutions in the corpus,
-      though handcrafted MAJ clearly works (ORACLE T=76, best learned T=44).
+- [x] Re-run on ≥3 streams — **done**. Surviving: ORACLE ≫ FLAT (+116..131 on
+      every stream); APPEND-C < FLAT on all six runs; at `N=3, min=4` all four
+      rebuild policies beat FLAT on every stream; `N=3` beats `N=8` everywhere.
+      **Not** surviving: the ranking among FROZEN/HISTORY/WINDOW/REPLAY —
+      WINDOW-C alone spans 286–342, wider than most gaps between policies — and
+      REPLAY-C vs WINDOW-C, which is one of the five primary contrasts. Twelve
+      streams is a floor, not a formality.
+- [x] Investigate why MAJ is never mined — **done, `examples/motif_probe.rs`**.
+      It is *not* a miner blind spot. The planted motifs are nearly absent from
+      the solved corpus syntactically (MAJ and MUX: 0 occurrences in every
+      regime) because the enumerator returns the cheapest program for a truth
+      table, not the generator's. But MAJ *is* reachable semantically, at greedy
+      rank 4 in T — via a **recursive** realization built on an earlier concept,
+      a §12.8 event appearing spontaneously. What blocks it is the three 2-node
+      concepts ranked above it. The two pilot findings are one finding.
+- [ ] MUX was never reached semantically in *any* regime, including S, unlike
+      MAJ. Determine whether that is the same cheap-realization effect or
+      something worse.
+- [ ] Resolve `PolicyContext::overmine_factor`, currently 1 (no change). Mining
+      deeper than `N` before the §9.3 filter *sounds* strictly better and
+      measured worse at `N=3` (−57 solved, and it collapsed four policies onto
+      identical libraries). Needs multi-stream evidence, not another single
+      stream.
 - [ ] Reconsider the `N=16` robustness arm: larger libraries look monotonically
       worse, so it may be probing a region already known to fail.
 

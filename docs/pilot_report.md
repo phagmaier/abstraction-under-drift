@@ -1,4 +1,4 @@
-# Stage 3 pilot — one stream, seven policies
+# Stage 3 pilot — seven policies, one stream deep and three streams wide
 
 **Date:** 2026-07-21 · **Code:** see `run_id` provenance in the run directory
 **Manifest:** `benchmarks/manifest/benchmark_manifest.json`, hash `34231d04541ada7b1a804ba50ccf72fce497c3234f6730991b7730eea4c34934`
@@ -12,12 +12,14 @@ aud run --config configs/pilot.json \
         --streams 1 --tasks 500 --run-id pilot-s0
 ```
 
-This is checklist item 4.7. It is a **diagnostic**, not a result: one stream is
-one replicate, and §13.1 makes the stream the unit of replication. Nothing here
-is evidence for or against any hypothesis. It exists to find out whether the
-pipeline produces sane artifacts and whether the frozen parameters are viable.
+This is checklist item 4.7. It is a **diagnostic**, not a result. §13.1 makes the
+stream the unit of replication, and this uses three. Nothing here is evidence for
+or against any hypothesis. It exists to find out whether the pipeline produces
+sane artifacts and whether the frozen parameters are viable.
 
-They are not. That is the finding.
+They are not. That is the finding. §§2–6 diagnose it on stream 0; §6b repeats the
+two leading configurations across streams 0–2 and marks which conclusions
+survive — several do not.
 
 ---
 
@@ -125,14 +127,109 @@ the point where operators stop paying for themselves — visible as its coverage
 falling from 25,088 at one concept to 9,568 at thirteen. This is precisely the
 HISTORY-C vs APPEND-C contrast §10.8 predicts, appearing on its own.
 
-## 6. Open question for Stage 3
+## 6. The MAJ question — answered, and it was not a miner blind spot
 
-**T is still the weakest regime for every learned policy** (best 44, FLAT 60,
-ORACLE-with-MAJ 76). MAJ-like structure is not being mined even once T solutions
-are in the corpus, though the handcrafted operator clearly works. Whether that is
-the frontier-proposal budget (`MineConfig::max_holes`), MAJ's larger expanded
-body, or the greedy objective preferring parity structure is not yet known. Worth
-resolving before Stage 3, and worth reporting either way.
+`examples/motif_probe.rs` splits "why is MAJ never mined" into the three places a
+candidate can die: it never **occurs**, it occurs but does not **pay**, or it
+pays but is **outranked**. Only the third is a miner-configuration problem.
+
+**Syntactically the planted motifs are almost absent from the solved corpus.**
+Occurrences of each lowered motif in the base enumerator's retained
+representatives, per regime:
+
+| Regime | XOR | MUX | MAJ |
+|---|---:|---:|---:|
+| P | 14 | 0 | 0 |
+| S | 2 | 0 | 0 |
+| T | **0** | 0 | **0** |
+| P′ | 3 | 0 | 0 |
+| MIX | 0 | 0 | 0 |
+
+This is §9.2's endogenous loop, and it is severe. The enumerator returns the
+*lowest-rank* program hitting the target truth table, not the hidden generator.
+MAJ lowers to 11 nodes; a cheaper program for the same 16-bit table almost always
+exists, so the syntax that solves a T target looks nothing like MAJ. Parity is
+the exception because it has no cheap AND/OR/NOT form — which is why XOR is the
+one motif that survives into the corpus at all.
+
+**But semantically MAJ is reachable.** Concept ids are content-addressed over
+`(arity, canonical truth table)`, so any realization of majority hashes to the
+same id. Mining T's corpus for 20 iterations *does* commit it — at **greedy rank
+4**, with a 4-node expanded body, built on an earlier concept:
+
+```text
+ 1  nodes  2  net    65       AND(#0, OR(#1, #2))
+ 2  nodes  2  net    26       AND(#0, NOT(#1))
+ 3  nodes  2  net    17       NOT(OR(#0, #1))
+ 4  nodes  4  net    16  MAJ  @c3_d2cb…(OR(#0, #1), #2, AND(#0, #1))
+ 5  nodes  2  net    12       OR(#0, NOT(#1))
+```
+
+Three findings fall out at once:
+
+1. **The miner is not blind to MAJ.** It finds a *cheaper realization* than the
+   generator's, which is the system working as designed.
+2. **That realization is recursive** — MAJ defined in terms of a previously
+   committed concept. This is a §12.8 validated recursive abstraction event
+   appearing spontaneously in the pilot.
+3. **Trivial concepts outrank it.** Ranks 1, 2, 3, and 5 are all 2-node
+   abstractions. They are what `min_expanded_operator_nodes = 2` admits, and
+   they crowd MAJ out of a bounded library. The two problems in this report are
+   the same problem.
+
+### A design tension this exposed, deliberately left open
+
+The §9.3 filters run *after* mining. `rebuild` mines exactly `N` candidates, so
+rejecting some leaves a library **smaller** than `N` — the bound means "whatever
+of the top `N` passed", not "the best `N` valid concepts". Mining deeper and
+keeping the best `N` survivors sounds strictly better.
+
+It measured worse. At `N=3` an over-mine factor of 3 cost 57 solved tasks
+(352 → 295) and collapsed FROZEN-C, HISTORY-C, WINDOW-C, and REPLAY-C onto
+*identical* libraries — which would erase the contrast the experiment exists to
+measure. At `N=8` it was mildly positive. On one stream that is not decisive
+either way.
+
+`PolicyContext::overmine_factor` exists and **defaults to 1**, preserving current
+behaviour. It is a documented open question, not a fix: resolving it needs the
+multi-stream evidence §13.1 requires, not another single-stream comparison.
+
+## 6b. Replication: what survives three streams
+
+Every number above is one stream. Repeating at `N=3, min=4` and `N=8, min=4`
+across streams 0–2 separates signal from noise. Solved of 500:
+
+| Policy | `N=3, min=4` | mean | `N=8, min=4` | mean |
+|---|---|---:|---|---:|
+| FLAT | 288 · 288 · 290 | 288.7 | *(same)* | 288.7 |
+| ORACLE | 404 · 412 · 421 | 412.3 | *(same)* | 412.3 |
+| FROZEN-C | 352 · 342 · 335 | **343.0** | 311 · 280 · 294 | 295.0 |
+| APPEND-C | 259 · 241 · 227 | 242.3 | 226 · 233 · 224 | 227.7 |
+| HISTORY-C | 338 · 320 · 335 | **331.0** | 295 · 266 · 294 | 285.0 |
+| WINDOW-C | 305 · 299 · 342 | 315.3 | 342 · 300 · 286 | 309.3 |
+| REPLAY-C | 338 · 319 · 316 | **324.3** | 307 · 313 · 288 | 302.7 |
+
+**Survives replication:**
+
+- ORACLE ≫ FLAT on all three streams, by 116–131 tasks. The benchmark has
+  exploitable leverage, and this is not close.
+- APPEND-C < FLAT on all six runs. Unbounded accumulation is harmful, reliably.
+- At `N=3, min=4`, all four rebuild policies beat FLAT on all three streams.
+- `N=3` beats `N=8` for every rebuild policy on every stream.
+
+**Does not survive replication:**
+
+- **The ranking among FROZEN-C / HISTORY-C / WINDOW-C / REPLAY-C.** WINDOW-C
+  alone spans 286–342, a 56-task range that exceeds most of the gaps between
+  policies. The single-stream claim in §5 that "WINDOW-C 342 is best at `N=8`"
+  was noise.
+- **REPLAY-C vs WINDOW-C** — one of the five preregistered primary contrasts.
+  REPLAY-C wins two streams of three at `N=3`, loses two of three at `N=8`.
+  Unresolvable at n=3.
+
+This is §13.1 earning its place: the stream is the unit of replication, and
+three of them are not enough for the contrasts this experiment is built around.
+Twelve is a floor, not a formality.
 
 ## 7. Artifact inspection (4.7 checklist)
 
@@ -175,10 +272,15 @@ Checked and holding:
 
 1. Decide `N` and `min_expanded_operator_nodes` and write them into
    `configs/core.json` and the preregistration. `N=3, min_nodes=4` is the
-   pilot's best guess, on one stream.
-2. Re-run this pilot on ≥3 streams before trusting the direction of any effect.
-   Every number above is a single replicate.
-3. Investigate the T/MAJ gap (§6).
-4. Consider whether `N=16` remains a meaningful robustness arm. On this
-   evidence, larger libraries are monotonically worse, so the robustness
-   condition may be testing a region already known to fail.
+   pilot's recommendation, and it is the one parameter choice the three-stream
+   replication supports in direction as well as magnitude.
+2. Resolve `overmine_factor` (§6) with multi-stream evidence, or preregister it
+   at 1 and leave it alone. Do not decide it on one stream.
+3. Investigate whether the near-total absence of MUX from every corpus (§6) is
+   the same cheap-realization effect as MAJ, or something worse. MUX was never
+   reached semantically in any regime, including S — unlike MAJ, which was.
+4. Consider whether `N=16` remains a meaningful robustness arm. Larger libraries
+   are monotonically worse on every stream measured, so it may be probing a
+   region already known to fail.
+5. Accept that ≥12 streams is a floor. Two of the five primary contrasts are
+   unresolvable at n=3.

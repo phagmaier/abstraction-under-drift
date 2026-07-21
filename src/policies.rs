@@ -578,6 +578,19 @@ pub struct PolicyContext {
     pub mine_config: MineConfig,
     /// REPLAY-C's reservoir seed, fixed per stream (§10.7).
     pub reservoir_seed: u64,
+    /// How many candidates to mine per library slot before filtering.
+    ///
+    /// The §9.3 filters run *after* mining, so mining exactly `N` candidates
+    /// and then rejecting some leaves a library smaller than `N` — and the
+    /// rejected ones are precisely the trivial 2-node abstractions the greedy
+    /// MDL objective ranks first. Mining deeper and keeping the best `N`
+    /// survivors is what makes the bound mean "the best `N` *valid* concepts"
+    /// rather than "whatever of the top `N` happened to pass".
+    ///
+    /// The pilot measured why this matters: in the `T` corpus, majority-of-three
+    /// is at greedy rank 4 behind three 2-node concepts, so a filtered top-3
+    /// would drop it while a filtered top-12 keeps it (`docs/pilot_report.md`).
+    pub overmine_factor: usize,
 }
 
 impl PolicyContext {
@@ -593,6 +606,7 @@ impl PolicyContext {
             candidate_filter: config.candidate_filter,
             mine_config: MineConfig::default(),
             reservoir_seed: reservoir_seed(config.random_seed, stream_id),
+            overmine_factor: DEFAULT_OVERMINE_FACTOR,
         })
     }
 
@@ -603,6 +617,19 @@ impl PolicyContext {
         }
     }
 }
+
+/// Candidates mined per library slot before the §9.3 filters run.
+///
+/// `1` mines exactly `N` and is the default. Raising it is an **open question,
+/// not an improvement**: the §9.3 filters run after mining, so mining exactly
+/// `N` and rejecting some leaves a library smaller than `N`, and the rejected
+/// ones are precisely the trivial 2-node concepts greedy MDL ranks first.
+/// Mining deeper *sounds* strictly better and measured worse — at `N=3` it cost
+/// 57 solved tasks and collapsed four policies onto identical libraries, which
+/// would erase the contrast the experiment exists to measure. On one stream
+/// that is not decisive either way, which is exactly why the default does not
+/// move. See `docs/pilot_report.md` §6.
+pub const DEFAULT_OVERMINE_FACTOR: usize = 1;
 
 /// The reservoir seed for one stream (§10.7, §13.4).
 ///
@@ -763,7 +790,8 @@ fn rebuild(
     provenance: &[TaskSolutionProvenance],
     keep: usize,
 ) -> Result<SearchLibrary, PolicyError> {
-    rebuild_with_iterations(ctx, seed, provenance, keep, keep)
+    let iterations = keep.saturating_mul(ctx.overmine_factor.max(1));
+    rebuild_with_iterations(ctx, seed, provenance, iterations, keep)
 }
 
 fn rebuild_with_iterations(
@@ -1106,7 +1134,11 @@ impl Policy for AppendC {
         // Mine a pool rather than exactly `M` candidates: the greedy leader can
         // fail a §9.3 filter, and "append the best *valid* concept" should then
         // fall through to the runner-up rather than waste the checkpoint.
-        let iterations = self.ctx.library_bound.max(self.ctx.append_per_checkpoint);
+        let iterations = self
+            .ctx
+            .library_bound
+            .max(self.ctx.append_per_checkpoint)
+            .saturating_mul(self.ctx.overmine_factor.max(1));
         let library = rebuild_with_iterations(
             &self.ctx,
             &self.definitions,
@@ -1667,6 +1699,7 @@ mod tests {
             candidate_filter: CandidateFilterConfig::default(),
             mine_config: MineConfig::default(),
             reservoir_seed: reservoir_seed(42, 0),
+            overmine_factor: DEFAULT_OVERMINE_FACTOR,
         }
     }
 

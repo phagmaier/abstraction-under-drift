@@ -32,7 +32,11 @@ not a live comparison.
 > **Stage 3 pilot: run, and it found a real problem.** Under the frozen defaults
 > every learned policy loses to FLAT while ORACLE wins decisively. Read
 > `docs/pilot_report.md` before touching policies or the miner — the cause is
-> §9.3's thresholds admitting 2-node abstractions, not a bug in `mine.rs`.
+> §9.3's thresholds admitting 2-node abstractions, not a bug in `mine.rs`. The
+> planted motifs are nearly absent from the solved corpus (the enumerator returns
+> the cheapest program for a truth table, not the generator's), yet MAJ is still
+> reachable *semantically* via a recursive realization. `examples/motif_probe.rs`
+> is the diagnostic; re-run it before drawing conclusions about the miner.
 >
 > **Stage 1 manual leverage gate:** passed — `docs/manual_leverage_gate.md`
 > records the separate-pilot calibration (`B=372542`), positive transfer, debt,
