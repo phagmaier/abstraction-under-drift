@@ -706,6 +706,10 @@ pub struct ExperimentPlan<'a> {
     /// Run only the first `stream_limit` streams. `None` runs all of them.
     pub stream_limit: Option<usize>,
     /// Attempt only the first `task_limit` tasks of each stream.
+    ///
+    /// `None` means "use [`ExperimentConfig::num_tasks`]", which is the field's
+    /// only consumer — a config that names a task count the runner then ignores
+    /// is a config that quietly lies about what it ran.
     pub task_limit: Option<usize>,
 }
 
@@ -749,11 +753,20 @@ pub fn run_experiment(
         .map_or(plan.manifest.streams.len(), |limit| {
             limit.min(plan.manifest.streams.len())
         });
+    let attempted = plan.task_limit.unwrap_or(plan.config.num_tasks as usize);
     for stream in &plan.manifest.streams[..streams] {
-        let tasks = match plan.task_limit {
-            Some(limit) => &stream.tasks[..limit.min(stream.tasks.len())],
-            None => &stream.tasks[..],
-        };
+        // Silently truncating would run a *different* experiment than the one
+        // the config describes — most damagingly, a task count at or below one
+        // regime block runs no distribution shift at all, which is the entire
+        // phenomenon under study.
+        if attempted > stream.tasks.len() {
+            return Err(RunnerError::TaskLimitBeyondStream {
+                stream_id: stream.stream_id,
+                requested: attempted,
+                available: stream.tasks.len(),
+            });
+        }
+        let tasks = &stream.tasks[..attempted];
         for name in &plan.config.policies {
             let context =
                 PolicyContext::from_config(plan.config, stream.stream_id).map_err(|error| {

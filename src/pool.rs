@@ -678,6 +678,22 @@ impl PoolAudit {
         Ok(())
     }
 
+    /// Record an optional inspection, then render the report describing the
+    /// resulting state.
+    ///
+    /// [`render_report`](Self::render_report) prints whether this pool has been
+    /// inspected, so rendering *before* recording produces console output that
+    /// contradicts the artifact the same run goes on to freeze — a reader is
+    /// told "NOT YET INSPECTED" by the very command that just wrote an inspected
+    /// manifest. Doing both steps here makes that ordering unexpressible at the
+    /// call site, which is where it was got wrong once already.
+    pub fn record_and_render(&mut self, inspection: Option<(&str, &str)>) -> String {
+        if let Some((inspected_by, note)) = inspection {
+            self.record_inspection(inspected_by, note);
+        }
+        self.render_report()
+    }
+
     /// Record that a human inspected the sample, stamped with the current time
     /// and bound to this pool's content hash.
     pub fn record_inspection(&mut self, inspected_by: impl Into<String>, note: impl Into<String>) {
@@ -1333,6 +1349,25 @@ mod tests {
         let inspected = audit.render_report();
         assert!(!inspected.contains("NOT YET INSPECTED"));
         assert!(inspected.contains("inspected by parker"));
+    }
+
+    #[test]
+    fn recording_and_rendering_together_cannot_contradict_each_other() {
+        // The one-step form exists because the two-step form was called in the
+        // wrong order once: `aud manifest` printed "NOT YET INSPECTED" on the
+        // same invocation that froze an inspected manifest.
+        let pool = generate();
+
+        let mut uninspected = pool.audit();
+        let report = uninspected.record_and_render(None);
+        assert!(report.contains("NOT YET INSPECTED"));
+        assert!(uninspected.inspection().is_none());
+
+        let mut inspected = pool.audit();
+        let report = inspected.record_and_render(Some(("parker", "checked the sample")));
+        assert!(!report.contains("NOT YET INSPECTED"));
+        assert!(report.contains("inspected by parker"));
+        assert!(inspected.inspection().is_some());
     }
 
     #[test]

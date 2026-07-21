@@ -62,6 +62,7 @@ Options:
   --run-id ID     Run identifier and output directory name (default: timestamp)
   --streams N     Run only the first N streams
   --tasks N       Attempt only the first N tasks per stream
+                  (default: the config's num_tasks)
   --resource-ceiling N  §17 hard per-library logical-candidate ceiling";
 
 fn main() -> ExitCode {
@@ -257,15 +258,17 @@ fn run_manifest(arguments: &[String]) -> ExitCode {
         eprintln!("aud manifest: {error}");
         return ExitCode::FAILURE;
     }
-    println!("{}", audit.render_report());
 
-    let (Some(inspected_by), Some(note)) = (inspected_by, note) else {
+    // One step, so the report cannot describe a state the artifact contradicts.
+    let inspection = inspected_by.as_deref().zip(note.as_deref());
+    println!("{}", audit.record_and_render(inspection));
+
+    if audit.inspection().is_none() {
         println!(
             "\nNot written: pass --inspected-by and --note once the sample above has been reviewed."
         );
         return ExitCode::SUCCESS;
-    };
-    audit.record_inspection(inspected_by, note);
+    }
 
     let config = BenchmarkConfig {
         stream_count: streams,
@@ -393,6 +396,8 @@ fn run_experiment_cli(arguments: &[String]) -> ExitCode {
         manifest: &manifest,
         run_id: run_id.clone(),
         resource_ceiling,
+        // `None` means "use the config's num_tasks", which `run_experiment`
+        // resolves and range-checks against the manifest.
         stream_limit,
         task_limit,
     };

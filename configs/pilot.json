@@ -1,20 +1,28 @@
 {
   "name": "pilot",
-  "description": "Small-scale pilot run: 100 four-input Boolean tasks on a single stream. Validates the synthesis pipeline, abstraction-library learning, and metric collection before the core experiment. Not a result.",
+  "description": "Pilot run: the full 500-task curriculum (P/S/T/P'/MIX, 100 each) on a single stream, all seven conditions. Validates the pipeline and the parameter choice before the core experiment. Not a result. library_bound=3 and candidate_filter.min_expanded_operator_nodes=4 replace the original 8 and 2: under 8/2 every learned policy loses to FLAT, because greedy MDL ranks 2-node abstractions first and each active operator widens the enumerator's branching factor. See docs/pilot_report.md.",
   "random_seed": 42,
-  "num_tasks": 100,
+  "num_tasks": 500,
   "num_inputs": 4,
   "num_streams": 1,
-  "policies": ["FLAT", "ORACLE", "FROZEN-C", "APPEND-C", "HISTORY-C", "WINDOW-C", "REPLAY-C"],
+  "policies": [
+    "FLAT",
+    "ORACLE",
+    "FROZEN-C",
+    "APPEND-C",
+    "HISTORY-C",
+    "WINDOW-C",
+    "REPLAY-C"
+  ],
   "candidate_filter": {
     "min_distinct_task_solutions": 3,
     "min_distinct_below_root_solutions": 2,
-    "min_expanded_operator_nodes": 2,
+    "min_expanded_operator_nodes": 4,
     "max_expanded_operator_nodes": 20
   },
   "budget": 372542,
   "checkpoint_size": 25,
-  "library_bound": 8,
+  "library_bound": 3,
   "window": 100,
   "replay_reservoir": 50,
   "append_per_checkpoint": 1,

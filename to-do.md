@@ -260,10 +260,16 @@ widen the branching factor — §12.7's compression-vs-leverage tension as a
 first-order effect. Excluding trivial abstractions and shrinking `N` flips the
 sign (`N=3, min=4`: FROZEN-C 352, HISTORY-C/REPLAY-C 338).
 
+- [x] Configs updated to the pilot's recommendation: `N=3`, `min_nodes=4`,
+      `num_tasks=500`, `budget=372542` (the frozen Stage 1 value — `core.json`
+      and `robustness.json` had drifted to 100000). Rationale lives in each
+      `description`, which is hashed into the config hash, and `schemas::tests`
+      asserts all four so a change must be deliberate.
 - [ ] **Freeze `N` and `min_expanded_operator_nodes` in the preregistration
       before Stage 3** (6.1). They were chosen by inspecting pilot outcomes,
       which §16 permits at this stage and rule 7 does not forbid — but only if
-      the choice is frozen *now* rather than revisited after core results.
+      the choice is frozen *now* rather than revisited after core results. The
+      configs carry them; the preregistration does not yet.
 - [x] Re-run on ≥3 streams — **done**. Surviving: ORACLE ≫ FLAT (+116..131 on
       every stream); APPEND-C < FLAT on all six runs; at `N=3, min=4` all four
       rebuild policies beat FLAT on every stream; `N=3` beats `N=8` everywhere.

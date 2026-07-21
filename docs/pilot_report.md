@@ -2,14 +2,17 @@
 
 **Date:** 2026-07-21 · **Code:** see `run_id` provenance in the run directory
 **Manifest:** `benchmarks/manifest/benchmark_manifest.json`, hash `34231d04541ada7b1a804ba50ccf72fce497c3234f6730991b7730eea4c34934`
-**Config:** `configs/pilot.json` (`B=372542`, `K=25`, `N=8`, `W=100`, `R=50`, `M=1`)
+**Config:** `configs/pilot.json`. §§2–6 were run under the *original* frozen
+parameters (`N=8`, `min_expanded_operator_nodes=2`); the shipped config now
+carries this report's recommendation (`N=3`, `min=4`, `num_tasks=500`), so
+reproducing §§2–5 requires setting the old values back.
 **Command:**
 
 ```bash
 aud manifest --seed 20260720 --streams 12 --inspected-by ... --note ...
 aud run --config configs/pilot.json \
         --manifest benchmarks/manifest/benchmark_manifest.json \
-        --streams 1 --tasks 500 --run-id pilot-s0
+        --streams 3 --run-id pilot
 ```
 
 This is checklist item 4.7. It is a **diagnostic**, not a result. §13.1 makes the
@@ -270,10 +273,13 @@ Checked and holding:
 > results would make the core run uninterpretable, and this document is the
 > record that the tuning happened *before* preregistration rather than after.
 
-1. Decide `N` and `min_expanded_operator_nodes` and write them into
-   `configs/core.json` and the preregistration. `N=3, min_nodes=4` is the
-   pilot's recommendation, and it is the one parameter choice the three-stream
-   replication supports in direction as well as magnitude.
+1. ~~Write `N` and `min_expanded_operator_nodes` into the configs~~ — **done.**
+   All three configs now carry `N=3` (except the deliberate `N=16` robustness
+   arm), `min_nodes=4`, `num_tasks=500`, and `budget=372542`; the rationale is
+   in each `description`, which is hashed into the config hash, and
+   `schemas::tests` asserts the values so a change is a deliberate edit rather
+   than drift. **They remain PROVISIONAL until checklist 6.1 freezes them in
+   `docs/preregistration.md`.**
 2. Resolve `overmine_factor` (§6) with multi-stream evidence, or preregister it
    at 1 and leave it alone. Do not decide it on one stream.
 3. Investigate whether the near-total absence of MUX from every corpus (§6) is

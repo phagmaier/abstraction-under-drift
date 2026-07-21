@@ -602,6 +602,16 @@ pub enum RunnerError {
     Configuration { message: String },
 
     #[error(
+        "stream {stream_id} has {available} tasks, but the run asks for {requested}; \
+         a truncated stream runs a different experiment than the config describes"
+    )]
+    TaskLimitBeyondStream {
+        stream_id: u32,
+        requested: usize,
+        available: usize,
+    },
+
+    #[error(
         "inconsistent priced task: solved={solved}, discovery_rank={has_discovery_rank}, representative={has_representative}"
     )]
     InconsistentTaskPrice {

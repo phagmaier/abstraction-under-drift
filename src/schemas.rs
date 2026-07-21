@@ -1702,12 +1702,52 @@ mod tests {
         .unwrap();
         // The frozen learning parameters of spec 10 / checklist 22.2.
         assert_eq!(core.checkpoint_size, 25);
-        assert_eq!(core.library_bound, 8);
         assert_eq!(core.window, 100);
         assert_eq!(core.replay_reservoir, 50);
         assert_eq!(core.append_per_checkpoint, 1);
         assert!(core.num_streams >= 12, "the core run needs >= 12 streams");
         assert_eq!(core.cost_model_lambda, 0.0);
+
+        // `N` was 8 in the spec. The pilot found that under `N=8` with
+        // `min_expanded_operator_nodes=2` every learned policy loses to FLAT,
+        // because greedy MDL ranks 2-node abstractions first and each active
+        // operator widens the enumerator's branching factor
+        // (`docs/pilot_report.md`). These two values are PROVISIONAL until
+        // checklist 6.1 freezes them in the preregistration. This assertion is
+        // here so that changing them is a deliberate edit rather than a drift.
+        assert_eq!(core.library_bound, 3);
+        assert_eq!(core.candidate_filter.min_expanded_operator_nodes, 4);
+    }
+
+    #[test]
+    fn shipped_configs_agree_with_the_frozen_budget_and_curriculum_length() {
+        for name in ["pilot", "core", "robustness"] {
+            let path = repo_root().join(format!("configs/{name}.json"));
+            let config =
+                ExperimentConfig::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+
+            // `B` was calibrated once against separate pilot pools and frozen
+            // (`docs/manual_leverage_gate.md`). A config that quietly used a
+            // different budget would not be comparable with anything.
+            assert_eq!(config.budget, 372_542, "{name} budget");
+
+            // `num_tasks` is what the runner attempts per stream, and a
+            // manifest stream is exactly five regime blocks of 100. Asking for
+            // more is unsatisfiable; asking for <= 100 runs a single regime and
+            // therefore no distribution shift at all — which would silently
+            // delete the phenomenon the experiment exists to measure.
+            assert_eq!(
+                config.num_tasks as usize,
+                crate::taskgen::Regime::ALL.len() * crate::benchmark::TASKS_PER_REGIME,
+                "{name} num_tasks must cover the whole curriculum"
+            );
+
+            // Rule 6: one filter for every condition, including sweep points.
+            assert_eq!(
+                config.candidate_filter.min_expanded_operator_nodes, 4,
+                "{name} candidate filter"
+            );
+        }
     }
 
     #[test]

@@ -1,18 +1,26 @@
 {
   "name": "robustness",
-  "description": "Robustness base point for the sensitivity checks of spec section 30: library bound N=16, macro cost penalty lambda=0.5. Seeds, task counts, and input arities are swept by the runner, one config hash per sweep point.",
+  "description": "Robustness base point for the sensitivity checks of spec section 30: library bound N=16, macro cost penalty lambda=0.5. Seeds, task counts, and input arities are swept by the runner, one config hash per sweep point. budget=372542 matches the frozen Stage 1 value. N=16 is retained deliberately as the robustness arm, but the pilot found larger libraries monotonically worse on every stream measured, so this arm may be probing a region already known to fail; see docs/pilot_report.md and the open question in to-do.md 4.7. min_expanded_operator_nodes=4 matches core: rule 6 forbids tuning filters per condition, and it would equally confound a sweep point.",
   "random_seed": 0,
-  "num_tasks": 1000,
+  "num_tasks": 500,
   "num_inputs": 4,
   "num_streams": 12,
-  "policies": ["FLAT", "ORACLE", "FROZEN-C", "APPEND-C", "HISTORY-C", "WINDOW-C", "REPLAY-C"],
+  "policies": [
+    "FLAT",
+    "ORACLE",
+    "FROZEN-C",
+    "APPEND-C",
+    "HISTORY-C",
+    "WINDOW-C",
+    "REPLAY-C"
+  ],
   "candidate_filter": {
     "min_distinct_task_solutions": 3,
     "min_distinct_below_root_solutions": 2,
-    "min_expanded_operator_nodes": 2,
+    "min_expanded_operator_nodes": 4,
     "max_expanded_operator_nodes": 20
   },
-  "budget": 100000,
+  "budget": 372542,
   "checkpoint_size": 25,
   "library_bound": 16,
   "window": 100,

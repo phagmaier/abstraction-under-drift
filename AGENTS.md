@@ -267,9 +267,15 @@ failure → `MineError`.
   normalized-definition `realization_id`; the latter is lineage-only and stays
   outside the pricing hash.
 - **Stage 1 budget is frozen.** The manual gate calibrated `B=372542` against
-  separate pilot pools (72.5% FLAT middle-bin solve rate) and recorded it in
-  `configs/pilot.json`; see `docs/manual_leverage_gate.md`. Final manifests do
-  not yet exist, so they must use this value rather than recalibrating.
+  separate pilot pools (72.5% FLAT middle-bin solve rate); see
+  `docs/manual_leverage_gate.md`. All three configs now carry it —
+  `core.json` and `robustness.json` had drifted to `100000` and were corrected.
+- **Config parameters are provisional, not frozen.** `N=3` and
+  `min_expanded_operator_nodes=4` come from the pilot, not the spec (which says
+  8 and 2). Each `description` records why, `schemas::tests` asserts them, and
+  `docs/preregistration.md` must freeze them before Stage 3. `num_tasks=500` is
+  the whole curriculum and is what the runner attempts; a value at or below 100
+  would run one regime and therefore no drift at all.
 
 ## Reference docs
 
