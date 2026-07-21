@@ -602,6 +602,64 @@ pub enum RunnerError {
     Ast(#[from] AstError),
 }
 
+/// A library policy could not produce the next block's library (§10, §11).
+///
+/// Rule 5 forbids silently substituting a library when a policy update fails, so
+/// every failure mode here is a value the runner must record — never a fallback
+/// the policy applies on its own.  The alignment variants exist because §10's
+/// central control is that all policies update at *identical* attempted-task
+/// indices: a view that does not end exactly on its checkpoint boundary means
+/// the conditions are no longer comparable, which must fail loudly rather than
+/// quietly shift one policy's corpus.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum PolicyError {
+    #[error(
+        "policy was asked for checkpoint {requested} after checkpoint {previous}; \
+         policies advance one checkpoint at a time"
+    )]
+    NonMonotonicCheckpoint { requested: usize, previous: usize },
+
+    #[error(
+        "history view is bounded at checkpoint {view_checkpoint}, but the policy was \
+         asked for checkpoint {requested}"
+    )]
+    CheckpointMismatch {
+        requested: usize,
+        view_checkpoint: usize,
+    },
+
+    #[error("policy expects checkpoint size {expected}, but the history view uses {found}")]
+    CheckpointSizeMismatch { expected: usize, found: usize },
+
+    #[error(
+        "history view at checkpoint {checkpoint} exposes {visible} attempted tasks, \
+         expected exactly {expected}"
+    )]
+    MisalignedHistoryView {
+        checkpoint: usize,
+        visible: usize,
+        expected: usize,
+    },
+
+    #[error("solved task {task_index} has no expanded representative program")]
+    MissingExpandedRepresentative { task_index: usize },
+
+    #[error(transparent)]
+    Mine(#[from] MineError),
+
+    #[error(transparent)]
+    CandidateFilter(#[from] CandidateFilterError),
+
+    #[error(transparent)]
+    Runner(#[from] RunnerError),
+
+    #[error(transparent)]
+    Schema(#[from] SchemaError),
+
+    #[error(transparent)]
+    Ast(#[from] AstError),
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {

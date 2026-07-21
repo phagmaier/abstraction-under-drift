@@ -141,42 +141,59 @@ makes leakage unrepresentable.
 - [x] Test: attempting to read beyond the checkpoint boundary fails loudly at
       runtime.
 
-### 4.2 ☐ `src/policies.rs` — the `Policy` trait
+### 4.2 ☑ `src/policies.rs` — the `Policy` trait
 
-- [ ] `fn library_for_next_block(&mut self, history: &HistoryView, checkpoint: usize) -> Result<SearchLibrary, PolicyError>`
-- [ ] Every policy sees identical manifests, checkpoints, budgets, base DSL,
-      miner config, and filters.
-- [ ] Checkpoint every **K=25 attempted** tasks, not 25 solved.
+- [x] `fn library_for_next_block(&mut self, history: &HistoryView, checkpoint: usize) -> Result<SearchLibrary, PolicyError>`
+- [x] Every policy sees identical manifests, checkpoints, budgets, base DSL,
+      miner config, and filters — one shared `PolicyContext` built by
+      `PolicyContext::from_config`, which `build_policy` hands to all seven.
+- [x] Checkpoint every **K=25 attempted** tasks, not 25 solved. `check_alignment`
+      re-asserts the boundary on every call rather than trusting the runner.
 
-### 4.3 ☐ The seven conditions
+### 4.3 ☑ The seven conditions
 
-- [ ] **FLAT** (§10.1) — never learns. Base DSL priced once.
-- [ ] **ORACLE** (§10.2) — handcrafted: P/P′→XOR, S→MUX, T→MAJ, MIX→all three.
-      Uses forbidden regime knowledge by design; label it a diagnostic, never a
-      learner, in every output table.
-- [ ] **FROZEN-C** (§10.3) — rebuild at each checkpoint during the first P block;
-      freeze permanently after task 100.
-- [ ] **APPEND-C** (§10.4) — append ≤M=1 best new concept per checkpoint; never
-      remove. Max 20 learned concepts over 20 checkpoints.
-- [ ] **HISTORY-C** (§10.5) — rebuild ≤N=8, dependency-closed, from all solved
-      history.
-- [ ] **WINDOW-C** (§10.6) — rebuild ≤N from the most recent W=100 attempted.
-- [ ] **REPLAY-C** (§10.7) — recent W=100 plus R=50 reservoir-sampled older
-      solved tasks. Reservoir seed fixed per stream; updated **only** from tasks
-      that policy actually solved.
+- [x] **FLAT** (§10.1) — never learns. Holds no context at all, so there is
+      nothing it *could* tune; the runner's pricing cache prices the base DSL once.
+- [x] **ORACLE** (§10.2) — handcrafted: P/P′→XOR, S→MUX, T→MAJ, MIX→all three.
+      Uses forbidden regime knowledge by design; labelled a diagnostic, never a
+      learner, in the type's own docs and in every output table.
+- [x] **FROZEN-C** (§10.3) — rebuild at each checkpoint during the first P block;
+      freeze permanently after task 100. The boundary is an *attempted-task*
+      index, never a regime label, so rule 2 still holds.
+- [x] **APPEND-C** (§10.4) — append ≤M=1 best new concept per checkpoint; never
+      remove. Previous definitions seed the miner, so a new concept can nest on
+      one already held and a semantic duplicate is never re-learned.
+- [x] **HISTORY-C** (§10.5) — rebuild ≤N=8, dependency-closed, from all solved
+      history. Stateless: a pure function of the visible history.
+- [x] **WINDOW-C** (§10.6) — rebuild ≤N from the most recent W=100 attempted.
+- [x] **REPLAY-C** (§10.7) — recent W=100 plus R=50 reservoir-sampled older
+      solved tasks. Reservoir seed fixed per stream (`policies::reservoir_seed`);
+      updated **only** from tasks that policy actually solved, exactly once each.
 
-### 4.4 ☐ Policy unit tests (§15.6)
+Shared pipeline: `rebuild` runs mine (§9.1) → `CandidateFilter::filter` (§9.3) →
+`close_dependencies` (§9.5) → truncate to a **prefix** of the closure. The prefix
+is load-bearing twice: the miner commits greedily, so a prefix is the
+highest-net-utility set, and it only references earlier commits, so a prefix is
+still dependency-closed. Selecting by utility across the whole closure could drop
+a prerequisite and dangle a reference.
+
+### 4.4 ☑ Policy unit tests (§15.6)
 
 Each is a rule the experiment's validity rests on:
 
-- [ ] no task enters the library used to solve itself;
-- [ ] updates occur at identical attempted-task indices for every policy;
-- [ ] FROZEN-C never changes after task 100;
-- [ ] APPEND-C never deletes and adds ≤1 per checkpoint;
-- [ ] HISTORY-C never exceeds N and uses all solved history;
-- [ ] WINDOW-C never touches a task older than W;
-- [ ] REPLAY-C reservoir updates are deterministic and bounded;
-- [ ] no policy reads regime labels or future manifest rows.
+- [x] no task enters the library used to solve itself — two histories agreeing on
+      a prefix give identical libraries, for all seven;
+- [x] updates occur at identical attempted-task indices for every policy, and a
+      misaligned view is a hard error rather than a quietly shifted corpus;
+- [x] FROZEN-C never changes after task 100;
+- [x] APPEND-C never deletes and adds ≤1 per checkpoint;
+- [x] HISTORY-C never exceeds N and uses all solved history — paired against
+      WINDOW-C on a history whose only recurring motif is older than W;
+- [x] WINDOW-C never touches a task older than W;
+- [x] REPLAY-C reservoir updates are deterministic and bounded, hold only solved
+      tasks, and a repeated or skipped checkpoint fails loudly;
+- [x] no policy reads regime labels or future manifest rows — structurally
+      unrepresentable, since `HistoryView` yields only `TaskResult`.
 
 ### 4.5 ☐ Failure handling (§11)
 

@@ -10,8 +10,8 @@ for being too slow. It is **gone** — deleted in `d9281e2`, not archived under
 values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
-> **Status:** the exact machinery and task generation are done and green
-> (`cargo test`, 210 tests).
+> **Status:** the exact machinery, task generation, and the seven library
+> policies are done and green (`cargo test`, 243 tests).
 >
 > Complete: reproducibility/versioning (`schemas.rs`), exact semantics
 > (`semantics.rs`), program AST (`ast.rs`), operators (`operators.rs`), the
@@ -26,8 +26,8 @@ not a live comparison.
 > `benchmarks/base_complexity/`. Complexity bins were chosen at the §10.1 stage
 > gate on 2026-07-20 and live in `pool::SELECTED_COMPLEXITY_BINS`.
 >
-> **Not yet built:** per-block exact-cost matching, policies, runner block
-> execution, metrics, and stats.
+> **Not yet built:** per-block exact-cost matching, policy failure handling
+> (§11 / to-do 4.5), runner block execution, metrics, and stats.
 >
 > **Stage 1 manual leverage gate:** passed — `docs/manual_leverage_gate.md`
 > records the separate-pilot calibration (`B=372542`), positive transfer, debt,
@@ -37,7 +37,7 @@ not a live comparison.
 ## Get running
 
 ```bash
-cargo test              # 210 tests: 178 unit + 3 cli + 1 artifact + 15 contract + 7 mining + 6 parity
+cargo test              # 243 tests: 211 unit + 3 cli + 1 artifact + 15 contract + 7 mining + 6 parity
 cargo test --release    # the full-universe enumeration tests are much faster here
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
@@ -123,8 +123,9 @@ src/
                            TargetFilter (§8.2 constraints), rejection tallies
   pool.rs         DONE ✅  oversized deduplicated pools, per-bin quotas, audit report,
                            motif-recurrence check, inspection record
-  policies.rs     PART ◐  candidate filtering + dependency closure (§9.3/§9.5);
-                           policy conditions TODO
+  policies.rs     DONE ✅  candidate filtering + dependency closure (§9.3/§9.5),
+                           the `Policy` trait, shared `PolicyContext`, and all
+                           seven conditions (§10)
   runner.rs       PART ◐  append-only TaskResult history and checkpoint-bounded,
                            leakage-safe policy view (§11); block execution TODO
   main.rs         PART ⬜  `aud <subcommand>` dispatcher; only `mincost` is wired,
@@ -175,6 +176,16 @@ permutations, ≥3 essential inputs, the complexity gate) since no grammar can
 guarantee those. `pool.rs` turns single draws into the artifact: per-bin quotas
 at ≥10× one stream's need, dedup across the *whole* pool, and an audit that
 re-verifies the finished artifact rather than trusting the drawer.
+
+`runner.rs` and `policies.rs` are the continual-experiment side. `History` is
+append-only and private to the runner; a policy only ever receives a
+`HistoryView` bounded at the block it is selecting for, which is why "no task
+enters the library used to solve itself" is a property of the argument type
+rather than a convention. All seven conditions draw their bounds, miner config,
+and §9.3 thresholds from one shared `PolicyContext`, so rule 6 is structural.
+`ORACLE` is the sole exception to rule 2 and is a *diagnostic*, not a learner —
+label it that way in every output table. FLAT deliberately holds no context at
+all.
 
 Two things both called "library", kept apart deliberately:
 `AbstractionLibrary` (concept id → definition, what `ast.rs` needs to expand)
