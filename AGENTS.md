@@ -26,8 +26,8 @@ not a live comparison.
 > `benchmarks/base_complexity/`. Complexity bins were chosen at the §10.1 stage
 > gate on 2026-07-20 and live in `pool::SELECTED_COMPLEXITY_BINS`.
 >
-> **Not yet built:** the `RANDOM` control, per-block exact-cost matching,
-> benchmark manifests, policies, the continual runner, metrics, and stats.
+> **Not yet built:** per-block exact-cost matching, policies, runner block
+> execution, metrics, and stats.
 >
 > **Stage 1 manual leverage gate:** passed — `docs/manual_leverage_gate.md`
 > records the separate-pilot calibration (`B=372542`), positive transfer, debt,
@@ -125,9 +125,11 @@ src/
                            motif-recurrence check, inspection record
   policies.rs     PART ◐  candidate filtering + dependency closure (§9.3/§9.5);
                            policy conditions TODO
+  runner.rs       PART ◐  append-only TaskResult history and checkpoint-bounded,
+                           leakage-safe policy view (§11); block execution TODO
   main.rs         PART ⬜  `aud <subcommand>` dispatcher; only `mincost` is wired,
                            the rest are reserved names that exit non-zero
-  (missing)       TODO ⬜  RANDOM control · manifests · runner · metrics · stats
+  (missing)       TODO ⬜  metrics · stats
 
 tests/
   python_parity.rs            frozen expected values captured from the Python reference

@@ -112,7 +112,7 @@ the normalized definition AST over base primitives and referenced concept IDs.
 
 ### 3.4 ☐ Stage 2 — stationary automatic-learning gate (§16)
 
-- [ ] Run FLAT, ORACLE, and one bounded compression library on **stationary P
+- [X] Run FLAT, ORACLE, and one bounded compression library on **stationary P
       streams**.
 - [ ] Accept: ≥1 valid abstraction mined from prior solutions; used on later
       held-out P tasks; improves median charged cost or solve rate vs FLAT; all
@@ -127,20 +127,19 @@ the normalized definition AST over base primitives and referenced concept IDs.
 
 ## Phase 4 — Policies and runner (§10, §11)
 
-### 4.1 ☐ `src/runner.rs` — history and leakage prevention (§11)
+### 4.1 ☑ `src/runner.rs` — history and leakage prevention (§11)
 
-Build this **before** the policies, so the policies are written against an
-interface that already makes leakage unrepresentable.
+Built before the policies, so policy implementations receive an interface that
+makes leakage unrepresentable.
 
-- [ ] `TaskResult`: charged cost, solved flag, discovery rank, representative
+- [x] `TaskResult`: charged cost, solved flag, discovery rank, representative
       AST, abstractions used.
-- [ ] `History`: append-only, indexed by attempted-task position.
-- [ ] **Leakage prevention in the type system, not in review comments.** The
-      handle a policy receives at checkpoint `c` must be incapable of exposing
-      tasks at index > `c·K`, regime labels, or hidden programs. If a policy
-      *can* read the future, someone eventually will.
-- [ ] Test: attempting to read beyond the checkpoint boundary does not compile,
-      or fails loudly at runtime.
+- [x] `History`: append-only, indexed by attempted-task position.
+- [x] **Leakage prevention in the type system, not in review comments.** The
+      handle a policy receives at checkpoint `c` cannot expose tasks at index
+      `≥ c·K`, regime labels, or hidden programs.
+- [x] Test: attempting to read beyond the checkpoint boundary fails loudly at
+      runtime.
 
 ### 4.2 ☐ `src/policies.rs` — the `Policy` trait
 

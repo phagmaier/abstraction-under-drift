@@ -13,6 +13,7 @@ pub mod policies;
 pub mod pool;
 pub mod pricing;
 pub mod rng;
+pub mod runner;
 pub mod schemas;
 pub mod semantics;
 pub mod taskgen;

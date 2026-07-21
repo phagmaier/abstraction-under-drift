@@ -555,6 +555,53 @@ pub enum BenchmarkError {
     Io(#[from] std::io::Error),
 }
 
+/// A continual-run history or its checkpoint-bounded view violated §11.
+///
+/// These errors deliberately distinguish an unavailable future task from an
+/// absent optional value: a policy that reaches past its checkpoint must fail
+/// loudly rather than quietly changing its learning corpus.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RunnerError {
+    #[error("checkpoint size must be positive")]
+    ZeroCheckpointSize,
+
+    #[error("checkpoint {checkpoint} with size {checkpoint_size} overflows its task boundary")]
+    CheckpointBoundaryOverflow {
+        checkpoint: usize,
+        checkpoint_size: usize,
+    },
+
+    #[error(
+        "checkpoint {checkpoint} ends at task {boundary}, but history contains only {attempted} attempted tasks"
+    )]
+    CheckpointBeyondHistory {
+        checkpoint: usize,
+        boundary: usize,
+        attempted: usize,
+    },
+
+    #[error(
+        "task {task_index} is outside history visible at checkpoint {checkpoint} (boundary {boundary})"
+    )]
+    TaskBeyondCheckpoint {
+        task_index: usize,
+        checkpoint: usize,
+        boundary: usize,
+    },
+
+    #[error(
+        "inconsistent priced task: solved={solved}, discovery_rank={has_discovery_rank}, representative={has_representative}"
+    )]
+    InconsistentTaskPrice {
+        solved: bool,
+        has_discovery_rank: bool,
+        has_representative: bool,
+    },
+
+    #[error(transparent)]
+    Ast(#[from] AstError),
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {
