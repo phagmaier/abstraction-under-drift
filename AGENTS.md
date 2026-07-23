@@ -168,6 +168,7 @@ examples/
   motif_probe.rs     why a planted motif is or is not mined (§12.8 diagnostic)
   price_probe.rs     pricing time and memory for one library
   metrics_probe.rs   runs an experiment in-process and prints every §12 table
+  stats_probe.rs     runs an experiment and prints the §13 contrasts + CIs
   blackout_probe.rs  reproduces + diagnoses the stream-7 mining blackout (§5.3)
 benchmarks/base_complexity/
   base_complexity.json         the exact tables — READ-ONLY, committed in cf6f18a

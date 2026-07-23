@@ -367,6 +367,11 @@ before Phase 6.
 - [x] Holm correction if formal tests are reported across the primary contrasts —
       but effect sizes and intervals lead the write-up, not p-values.
       `holm_correction`, kept explicitly secondary in the docstrings.
+- [x] Exercised on real runner output: `cargo run --release --example stats_probe`
+      computes every §13.2 contrast, the regime×bin hierarchical bands, the
+      McNemar summary, and the §5.3 blackout report from a real short run —
+      deterministic under the master seed, the statistics counterpart of
+      `metrics_probe`.
 
 ---
 
