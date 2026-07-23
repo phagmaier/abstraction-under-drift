@@ -751,6 +751,24 @@ impl Policy {
         }
     }
 
+    /// Whether this policy *learns* a library from solved history.
+    ///
+    /// `FLAT` holds no library by design and `ORACLE` carries a fixed,
+    /// hand-authored one (a diagnostic, not a learner); the five continual
+    /// conditions are the learners.  The distinction is what lets analysis tell
+    /// a learner that mined nothing all stream apart from a policy that is
+    /// flat on purpose (§5.3, the stream-7 blackout).
+    pub const fn is_learner(self) -> bool {
+        matches!(
+            self,
+            Policy::FrozenC
+                | Policy::AppendC
+                | Policy::HistoryC
+                | Policy::WindowC
+                | Policy::ReplayC
+        )
+    }
+
     /// Parse a policy name, rejecting anything not in [`Policy::ALL`].
     pub fn from_name(name: &str) -> Result<Self, SchemaError> {
         Policy::ALL
@@ -1486,6 +1504,22 @@ mod tests {
                 "{stale} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn only_the_continual_conditions_are_learners() {
+        let learners: Vec<&str> = Policy::ALL
+            .into_iter()
+            .filter(|policy| policy.is_learner())
+            .map(Policy::name)
+            .collect();
+        // FLAT holds no library; ORACLE's is fixed and hand-authored.
+        assert_eq!(
+            learners,
+            ["FROZEN-C", "APPEND-C", "HISTORY-C", "WINDOW-C", "REPLAY-C"]
+        );
+        assert!(!Policy::Flat.is_learner());
+        assert!(!Policy::Oracle.is_learner());
     }
 
     #[test]

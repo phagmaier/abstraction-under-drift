@@ -67,7 +67,7 @@ pub const DEFAULT_CONFIDENCE_LEVEL: f64 = 0.95;
 ///
 /// `FLAT` (the baseline) and `ORACLE` (a diagnostic, not a learner) are
 /// deliberately excluded: "best learned policy" in §13.2 ranges over exactly
-/// this set.
+/// this set.  Kept in sync with [`PolicyName::is_learner`] by a test.
 pub const LEARNED_POLICIES: [PolicyName; 5] = [
     PolicyName::FrozenC,
     PolicyName::AppendC,
@@ -1165,6 +1165,15 @@ mod tests {
     }
 
     // -- point statistics ---------------------------------------------------
+
+    #[test]
+    fn learned_policies_match_the_is_learner_predicate() {
+        let derived: Vec<PolicyName> = PolicyName::ALL
+            .into_iter()
+            .filter(|policy| policy.is_learner())
+            .collect();
+        assert_eq!(derived, LEARNED_POLICIES.to_vec());
+    }
 
     #[test]
     fn mean_and_median_reject_the_empty_sample() {

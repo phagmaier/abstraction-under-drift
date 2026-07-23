@@ -163,9 +163,16 @@ highest-utility candidate per iteration, and on a large diverse corpus that
 candidate is likely to be a small, general pattern that the size filter then
 rejects — leaving the iteration with nothing, repeatedly.
 
-**This is a hypothesis, not a diagnosis.** It has not been tested. It matters
-because a policy contributing an exact zero to every contrast is a silently
-lost replicate, and at n=12 that is 8% of the evidence.
+**This was a hypothesis, not a diagnosis, when this report was written.** It has
+since been tested and confirmed — see `docs/stream7_blackout.md` and
+`cargo run --release --example blackout_probe`. At checkpoint 12 the first
+admissible (≥4-node) concept sits at greedy rank 7 in the 176-program history
+corpus but at rank 3 in the 57-program window corpus; with `overmine_factor=1`
+the miner commits only `N=3`, so HISTORY-C misses it and WINDOW-C does not.
+Corpus size is the mechanism. It matters because a policy contributing an exact
+zero to every contrast is a silently lost replicate, and at n=12 that is 8% of
+the evidence — which is why the blackout is now a recorded condition
+(`metrics::mining_blackouts`), not an ordinary result.
 
 ## 5. The planted motif is mined on a third of streams
 

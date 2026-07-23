@@ -896,6 +896,142 @@ fn concept_lifecycles(
 }
 
 // ---------------------------------------------------------------------------
+// 12.6  Library participation and the silent mining blackout (§5.3)
+// ---------------------------------------------------------------------------
+
+/// How much of a stream a condition actually spent with a learned library.
+///
+/// This exists to make one specific failure *a recorded condition rather than
+/// an ordinary result*: a learner that mines nothing survivable for an entire
+/// stream runs every block on the base DSL, so it scores identically to `FLAT`
+/// — regret exactly zero, transfer gain zero, no censoring — and is otherwise
+/// indistinguishable from a policy that legitimately stayed flat.  Left
+/// unflagged it is a silently lost replicate, worth 8% of the evidence at
+/// `n = 12` (§5.3, the stream-7 blackout).  [`is_silent_blackout`] names it; the
+/// surrounding counts are what tell a *pathological* empty library (many tasks
+/// solved, nothing learned) apart from a *benign* one (nothing solved to learn
+/// from) and apart from a *recorded* §11/§17 failure.
+///
+/// [`is_silent_blackout`]: LibraryParticipation::is_silent_blackout
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryParticipation {
+    pub policy: PolicyName,
+    pub stream_id: u32,
+    /// Library-selection checkpoints the stream ran.
+    pub checkpoints: usize,
+    /// Checkpoints whose active library held at least one concept.
+    pub nonempty_checkpoints: usize,
+    /// The first checkpoint with a non-empty library, if any — the number of
+    /// wasted early checkpoints for a learner that eventually caught on.
+    pub first_nonempty_checkpoint: Option<usize>,
+    /// The largest active library the condition ever held.
+    pub max_active: usize,
+    /// Checkpoints whose library update was a recorded §11/§17 failure.
+    pub library_failures: usize,
+    pub solved_tasks: usize,
+    pub attempted_tasks: usize,
+}
+
+impl LibraryParticipation {
+    /// Read one condition's participation off its recorded rows.
+    pub fn of(stream: &StreamOutcome) -> Self {
+        let mut nonempty_checkpoints = 0;
+        let mut first_nonempty_checkpoint = None;
+        let mut max_active = 0;
+        let mut library_failures = 0;
+        for event in &stream.library_events {
+            let active = event.active_concept_ids.len();
+            max_active = max_active.max(active);
+            if active > 0 {
+                nonempty_checkpoints += 1;
+                first_nonempty_checkpoint.get_or_insert(event.checkpoint);
+            }
+            if event.outcome.failure().is_some() {
+                library_failures += 1;
+            }
+        }
+        let solved_tasks = stream
+            .task_metrics
+            .iter()
+            .filter(|task| task.solved)
+            .count();
+        Self {
+            policy: stream.policy,
+            stream_id: stream.stream_id,
+            checkpoints: stream.library_events.len(),
+            nonempty_checkpoints,
+            first_nonempty_checkpoint,
+            max_active,
+            library_failures,
+            solved_tasks,
+            attempted_tasks: stream.task_metrics.len(),
+        }
+    }
+
+    /// A learner that ran a whole stream with an empty library and recorded no
+    /// failure to explain it — the silent blackout of §5.3.
+    ///
+    /// A recorded §11/§17 failure is deliberately *not* a silent blackout: that
+    /// case is already visible in [`MetaCost::library_failures`].  This predicate
+    /// catches only the case the runner has no other word for — the miner simply
+    /// proposed nothing that survived §9.3, block after block.
+    pub fn is_silent_blackout(&self) -> bool {
+        self.policy.is_learner()
+            && self.checkpoints > 0
+            && self.nonempty_checkpoints == 0
+            && self.library_failures == 0
+    }
+
+    pub fn to_config_value(&self) -> ConfigValue {
+        ConfigValue::map([
+            (
+                "attempted_tasks",
+                ConfigValue::Int(self.attempted_tasks as i64),
+            ),
+            ("checkpoints", ConfigValue::Int(self.checkpoints as i64)),
+            (
+                "first_nonempty_checkpoint",
+                optional_index(self.first_nonempty_checkpoint),
+            ),
+            (
+                "is_silent_blackout",
+                ConfigValue::Bool(self.is_silent_blackout()),
+            ),
+            (
+                "library_failures",
+                ConfigValue::Int(self.library_failures as i64),
+            ),
+            ("max_active", ConfigValue::Int(self.max_active as i64)),
+            (
+                "nonempty_checkpoints",
+                ConfigValue::Int(self.nonempty_checkpoints as i64),
+            ),
+            ("policy", ConfigValue::str(self.policy.name())),
+            ("solved_tasks", ConfigValue::Int(self.solved_tasks as i64)),
+            ("stream_id", ConfigValue::Int(i64::from(self.stream_id))),
+        ])
+    }
+}
+
+/// Library participation for every condition in a run (§12.6, §5.3).
+pub fn library_participation(streams: &[StreamOutcome]) -> Vec<LibraryParticipation> {
+    streams.iter().map(LibraryParticipation::of).collect()
+}
+
+/// Just the silent mining blackouts — the learned conditions that ran a whole
+/// stream flat with no recorded reason (§5.3).
+///
+/// Report these *before* any contrast: each contributes an exact zero to every
+/// paired difference against `FLAT`, so a table that omits them is quietly
+/// averaging in lost replicates.
+pub fn mining_blackouts(streams: &[StreamOutcome]) -> Vec<LibraryParticipation> {
+    library_participation(streams)
+        .into_iter()
+        .filter(LibraryParticipation::is_silent_blackout)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
 // 12.9  Meta-cost
 // ---------------------------------------------------------------------------
 
@@ -1654,6 +1790,107 @@ mod tests {
         assert_eq!(dynamics.checkpoints[1].active_count, 0);
         assert_eq!(dynamics.checkpoints[1].jaccard_turnover, Some(1.0));
         assert_eq!(dynamics.concepts[0].died, Some(1));
+    }
+
+    fn event_with(
+        checkpoint: usize,
+        concept_ids: &[&str],
+        outcome: LibraryOutcome,
+    ) -> LibraryEvent {
+        LibraryEvent {
+            stream_id: 0,
+            policy: PolicyName::HistoryC,
+            checkpoint,
+            library_hash: "hash".to_owned(),
+            active_concept_ids: concept_ids.iter().map(|id| (*id).to_owned()).collect(),
+            outcome,
+            pricing_runtime_seconds: 0.0,
+            logical_candidate_count: 0,
+            retained_count: 0,
+        }
+    }
+
+    #[test]
+    fn a_learner_empty_all_stream_with_no_recorded_failure_is_a_silent_blackout() {
+        // The stream fixture activates an empty library at every checkpoint —
+        // exactly the stream-7 shape.  The learner still solved tasks.
+        let tasks = (0..10)
+            .map(|index| {
+                let rank = (index % 2 == 0).then_some(5);
+                task(0, PolicyName::HistoryC, index, Regime::P, 1, rank, &[])
+            })
+            .collect();
+        let outcome = stream(0, PolicyName::HistoryC, tasks);
+        let participation = LibraryParticipation::of(&outcome);
+
+        assert!(participation.is_silent_blackout());
+        assert_eq!(participation.nonempty_checkpoints, 0);
+        assert_eq!(participation.first_nonempty_checkpoint, None);
+        assert_eq!(participation.library_failures, 0);
+        assert_eq!(participation.solved_tasks, 5);
+        assert_eq!(participation.attempted_tasks, 10);
+
+        let blackouts = mining_blackouts(std::slice::from_ref(&outcome));
+        assert_eq!(blackouts.len(), 1);
+    }
+
+    #[test]
+    fn flat_running_empty_is_not_a_blackout() {
+        // FLAT holds no library by design; an empty library is not a lost
+        // replicate for it.
+        let outcome = stream(
+            0,
+            PolicyName::Flat,
+            vec![task(0, PolicyName::Flat, 0, Regime::P, 1, Some(5), &[])],
+        );
+        assert!(!LibraryParticipation::of(&outcome).is_silent_blackout());
+        assert!(mining_blackouts(std::slice::from_ref(&outcome)).is_empty());
+    }
+
+    #[test]
+    fn a_learner_that_activated_a_library_is_not_a_blackout() {
+        let mut outcome = stream(
+            0,
+            PolicyName::WindowC,
+            (0..15)
+                .map(|index| task(0, PolicyName::WindowC, index, Regime::P, 1, Some(5), &[]))
+                .collect(),
+        );
+        // Empty for the first two checkpoints, then a concept from checkpoint 2.
+        outcome.library_events = vec![
+            event_with(0, &[], LibraryOutcome::Activated),
+            event_with(1, &[], LibraryOutcome::Activated),
+            event_with(2, &["c3_abc"], LibraryOutcome::Activated),
+        ];
+        let participation = LibraryParticipation::of(&outcome);
+        assert!(!participation.is_silent_blackout());
+        assert_eq!(participation.first_nonempty_checkpoint, Some(2));
+        assert_eq!(participation.nonempty_checkpoints, 1);
+        assert_eq!(participation.max_active, 1);
+    }
+
+    #[test]
+    fn a_recorded_failure_is_not_a_silent_blackout() {
+        // An empty library explained by a §11/§17 failure is already recorded
+        // in the meta-cost; the silent-blackout predicate must not double-count
+        // it as the unexplained kind.
+        let mut outcome = stream(
+            0,
+            PolicyName::HistoryC,
+            vec![task(0, PolicyName::HistoryC, 0, Regime::P, 1, None, &[])],
+        );
+        outcome.library_events = vec![event_with(
+            0,
+            &[],
+            LibraryOutcome::NoLibrary {
+                kind: LibraryFailureKind::ResourceCeiling,
+                message: "ceiling".to_owned(),
+            },
+        )];
+        let participation = LibraryParticipation::of(&outcome);
+        assert_eq!(participation.library_failures, 1);
+        assert!(!participation.is_silent_blackout());
+        assert!(mining_blackouts(std::slice::from_ref(&outcome)).is_empty());
     }
 
     #[test]

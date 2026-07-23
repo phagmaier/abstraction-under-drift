@@ -370,7 +370,7 @@ before Phase 6.
 
 ---
 
-### 5.3 ☐ Root-cause the stream-7 mining blackout
+### 5.3 ✅ Root-cause the stream-7 mining blackout
 
 `docs/full_run_report.md` §4: on stream 7 FROZEN-C, APPEND-C, and HISTORY-C ran
 all 20 checkpoints with an empty library and scored identically to FLAT. Not an
@@ -379,19 +379,30 @@ of any. **A replicate that silently contributes an exact zero to every contrast
 is worth 8% of the evidence at n=12, and the core run will lose them the same
 way unless this is understood.**
 
-- [ ] Test the §4 hypothesis: the greedy miner commits the single
-      highest-utility candidate per iteration, and on a large diverse corpus
-      that candidate is a small general pattern that
-      `min_expanded_operator_nodes=4` then rejects — leaving the iteration with
-      nothing, repeatedly. HISTORY-C (whole history) found nothing where
-      WINDOW-C (recent window only) found something, which is backwards unless
-      corpus size is the mechanism.
-- [ ] Decide whether an empty library across a whole stream should be a
-      recorded *condition* rather than an ordinary result, so it cannot be
-      mistaken for a policy that legitimately chose to stay flat.
-- [ ] Fix before freezing, not after. Re-tuning `min_expanded_operator_nodes`
-      on the strength of this run is still permitted at pilot stage (§16), but
-      each round spends the licence — see 6.1.
+Diagnosis written up in `docs/stream7_blackout.md`; reproduce with
+`cargo run --release --example blackout_probe`.
+
+- [x] Test the §4 hypothesis — **confirmed, and sharper.** The greedy miner
+      commits the single highest-utility candidate per iteration; small general
+      patterns rank first and `min_expanded_operator_nodes=4` rejects them. With
+      `overmine_factor=1` the miner commits only `N=3`, and the admissible motif
+      sits *below* the trivial patterns in greedy rank. At checkpoint 12 the
+      first admissible concept is at greedy rank **7** in the 176-program history
+      corpus but rank **3** in the 57-program window corpus — so HISTORY-C misses
+      it and WINDOW-C does not. Corpus size is the mechanism. The stream that
+      solves the most (289/500) has the most diverse corpus, which crowds the
+      greedy top and buries admissible motifs deepest.
+- [x] Decide whether an empty library across a whole stream should be a
+      recorded *condition* — **yes.** `metrics::LibraryParticipation` +
+      `is_silent_blackout()` + `mining_blackouts()` record it, keyed off
+      `Policy::is_learner`, distinguishing it from FLAT (empty by design) and
+      from a recorded §11/§17 failure (already in `MetaCost::library_failures`).
+- [x] Fix before freezing, not after — **deferred to §6.1 deliberately.** The fix
+      (raise `overmine_factor`, or lower `min_expanded_operator_nodes`) is a real
+      tradeoff, not a free win: deeper mining collapsed four policies onto
+      identical libraries in the pilot (`pilot_report.md` §6). This task made the
+      failure visible and recorded the tradeoff; it changed no parameter. The
+      knob must be frozen in `docs/preregistration.md` before Stage 3.
 
 ---
 

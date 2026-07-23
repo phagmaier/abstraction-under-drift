@@ -11,7 +11,7 @@ values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
 > **Status:** everything through Phase 5.2 is done and green (`cargo test`,
-> 304 tests). Per-module state is in the Layout table below; `stats.rs`
+> 310 tests). Per-module state is in the Layout table below; `stats.rs`
 > (Phase 5.2, §13) is now written — every `src/` module exists.
 >
 > The exact base-complexity tables are frozen in `benchmarks/base_complexity/`.
@@ -36,7 +36,7 @@ not a live comparison.
 ## Get running
 
 ```bash
-cargo test              # 304 tests: 270 unit + 5 cli + 1 artifact + 15 contract + 7 mining + 6 parity
+cargo test              # 310 tests: 276 unit + 5 cli + 1 artifact + 15 contract + 7 mining + 6 parity
 cargo test --release    # the full-universe enumeration tests are much faster here
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
@@ -168,6 +168,7 @@ examples/
   motif_probe.rs     why a planted motif is or is not mined (§12.8 diagnostic)
   price_probe.rs     pricing time and memory for one library
   metrics_probe.rs   runs an experiment in-process and prints every §12 table
+  blackout_probe.rs  reproduces + diagnoses the stream-7 mining blackout (§5.3)
 benchmarks/base_complexity/
   base_complexity.json         the exact tables — READ-ONLY, committed in cf6f18a
   base_complexity_audit.json   cost histogram, sparse/dense costs, representatives
@@ -302,6 +303,7 @@ failure → `MineError`.
 | `to-do.md` | The ordered implementation plan, phased and numbered. Phase 0 is stale: the CLI exists and the base tables are generated. |
 | `docs/pilot_report.md` | The Stage 3 pilot: feasibility, the compression-vs-leverage finding, and what must be frozen before the core run. |
 | `docs/full_run_report.md` | The 12-stream run. Supersedes the pilot's headline: four of five learned policies now beat FLAT, but the T collapse survived and is systematic, and stream 7 mined nothing at all. Pilot-stage, not Stage 3. |
+| `docs/stream7_blackout.md` | Diagnosis of the §4 stream-7 blackout (§5.3): corpus size × greedy rank × the size filter. Confirmed, sharpened, and reproducible via `cargo run --release --example blackout_probe`. |
 | `README.md` | Project-level introduction — the question, the design, the policies. |
 
 The Python-era `docs/specification.md` was **not** ported: `Abstraction Under
