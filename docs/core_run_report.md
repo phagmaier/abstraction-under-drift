@@ -137,13 +137,45 @@ preregistration.
 
 ## 4. Compression-versus-leverage endpoint
 
-Primary contrast 5 — Spearman correlation between promotion net utility and
-next-block individually priced leverage — is **not yet estimated**. It requires
-the separately planned Stage 5 individual concept-pricing pass (to-do §6.4),
-not just the completed task rows. This report does not substitute active-library
-performance, later use count, or a p-value for that missing leverage measure.
-The frozen contrast, seed, promotion definition, next-25-task window, and
-stream bootstrap remain unchanged.
+Primary contrast 5 — the Spearman correlation between promotion net utility and
+next-block individually priced leverage — **is now estimated.** It was produced
+by the separately planned individual concept-pricing pass, run through
+`aud analyze` after this report's task-metric contrasts were already written.
+Nothing in §1–§3 changed.
 
-No extension or robustness run should begin before that endpoint and the
-required Phase 6 outputs are produced.
+Each of the 41 distinct promoted concepts was priced once as `base` versus
+`base + concept` at this run's own `B = 372542` and cost model, and every one of
+the 493 promotions was summarized by the frozen definition: median charged log
+gain over the next 25 chronological tasks, correlated with `Utility::net`,
+stream-grouped percentile bootstrap, 10,000 draws, seed `f5feb6954e912df0`.
+
+| Primary endpoint | Estimate | 95% interval | Directional prediction |
+|---|---:|---:|---|
+| 5. Spearman ρ, promotion utility vs next-block leverage | **−0.300** | [−0.377, −0.228] | **Reversed** |
+
+`H5` predicted a positive correlation. The estimate is negative and its interval
+excludes zero: in this run, how well a concept compressed the corpus it was
+mined from is a mildly negative predictor of the search effort it later saves.
+A secondary same-regime holdout measure, drawn from streams the lineage never
+saw, agrees in sign and magnitude (ρ = −0.254, [−0.323, −0.182]), so this is not
+an artifact of the next-block window.
+
+The mechanism is visible in the scatter: the high-utility tail is almost
+entirely S/T/MIX concepts sitting at zero forward leverage, while the concepts
+that measurably help are low-utility P and P′ concepts. Median next-block
+leverage by regime at creation is 2.168 (P), 0.000 (S), 0.000 (T), 0.942 (P′),
+0.000 (MIX).
+
+This makes contrast 2's reversal and the T collapse in §2 read as one finding
+rather than three: the miner's compression objective and the search's forward
+cost come apart outside the parity regimes.
+
+Full detail, including the §12.8 validated-event tally, is in
+`docs/required_outputs.md`. Two parts of §12.7 remain unmeasured and are named
+there: mining-corpus leverage, and leave-one-out marginal leverage for a sample
+that has not been declared.
+
+## 5. Required outputs
+
+Every §18 output regenerates from this run's saved rows alone, via
+`aud analyze --run runs/stage3-core-12s`. See `docs/required_outputs.md`.

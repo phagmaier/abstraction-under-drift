@@ -437,33 +437,60 @@ Diagnosis written up in `docs/stream7_blackout.md`; reproduce with
       closure, provenance, seeds, and dry/core hashes all passed. See
       `docs/core_run_report.md`.
 
-### 6.3 ☐ Required outputs (§18)
+### 6.3 ☑ Required outputs (§18)
 
-- [ ] Primary multi-panel figure: rolling median gain vs FLAT; cumulative regret;
+- [x] Primary multi-panel figure: rolling median gain vs FLAT; cumulative regret;
       library size/turnover; REPLAY-C concept timeline. P/S/T/P′/MIX boundaries
-      marked, stream-level uncertainty bands.
-- [ ] Policy comparison table (§18.2).
-- [ ] Compression-vs-leverage scatter (§18.3).
-- [ ] Recursive-reuse DAG (§18.4) — **if zero validated events, report zero.** Do
-      not substitute a graph of unvalidated nested macros.
-- [ ] All figures regenerate from saved results without rerunning synthesis.
-- [ ] SVG output hand-rolled, following `mincost::write_histogram`.
+      marked, stream-level uncertainty bands. Five panels rather than four —
+      size and turnover are separated because a unitless Jaccard ratio overlaid
+      on a concept count makes both harder to read.
+- [x] Policy comparison table (§18.2). Six tables in one document, plus a
+      machine-readable `policy_comparison.json`. `ORACLE` carries the
+      *(diagnostic)* label in every row and legend it appears in.
+- [x] Compression-vs-leverage scatter (§18.3). Coloured by motif regime at
+      creation, shaped by arity, labelled only at the extremes.
+- [x] Recursive-reuse DAG (§18.4). 427 of 493 promotions validate under §12.8's
+      first three conditions, so the DAG is drawn; the zero path is implemented
+      and tested (`zero_validated_events_are_reported_as_zero`) rather than
+      assumed unreachable.
+- [x] All figures regenerate from saved results without rerunning synthesis.
+      `aud analyze --run <dir>` reloads `runs/<id>/` into `StreamOutcome`s and
+      hands them to the same `metrics`/`stats` code the run used. Two successive
+      redraws are byte-identical.
+- [x] SVG output hand-rolled, following `mincost::write_histogram`. No plotting
+      crate; `src/figures.rs` owns one `Panel` abstraction and a `write!` body.
 
 ### 6.4 ☐ Stage 5 — compression vs leverage (§12.7)
 
-- [ ] Price `base` vs `base + concept` for every promoted concept.
-- [ ] Leverage on: its mining corpus; same-regime holdout; next 25 chronological
-      tasks; each later regime.
-- [ ] Leave-one-out marginal leverage for a small **preregistered** sample.
-- [ ] Spearman correlation + scatter with intervals.
+§18.3 required most of this, so it already exists in `analysis/leverage.json`;
+what is left is marked below. **Contrast 5 is now estimated** — see
+`docs/required_outputs.md`.
+
+- [x] Price `base` vs `base + concept` for every promoted concept. 41 distinct
+      concepts, 493 promotions, ~17 s. Nested concepts are flattened to base and
+      their concept id re-derived, which proves the flattened operator is the
+      same operator rather than assuming it.
+- [ ] Leverage on: its mining corpus; **same-regime holdout ✓**; **next 25
+      chronological tasks ✓**; **each later regime ✓**. Mining-corpus leverage
+      is the one group not yet measured.
+- [ ] Leave-one-out marginal leverage for a small **preregistered** sample. The
+      sample has not been declared; declaring it is a decision, not a task.
+- [x] Spearman correlation + scatter with intervals.
 
 ### 6.5 ☐ Validated recursive-abstraction events (§12.8)
 
-- [ ] Count only if: mined from ≥3 earlier solutions; used outside its mining
+§18.4 produces this tally; it is left open only because 6.4's mining-corpus
+group is still missing from the held-out evidence.
+
+- [x] Count only if: mined from ≥3 earlier solutions; used outside its mining
       corpus; positive measured leverage on ≥1 held-out group; optionally a
-      dependency of a later abstraction meeting 1–3.
-- [ ] Report raw promotions separately. Dependency depth without held-out utility
-      is not evidence of hierarchy.
+      dependency of a later abstraction meeting 1–3. Condition 1 is satisfied by
+      the run-wide filter (`min_distinct_task_solutions = 3`) rather than by
+      per-candidate evidence, and `analysis/recursive_reuse.md` says so; a run
+      with a lower threshold is reported as *unverifiable*, not counted anyway.
+- [x] Report raw promotions separately. Dependency depth without held-out utility
+      is not evidence of hierarchy. Each condition is also reported alone, so
+      "427 of 493" cannot hide which condition did the work.
 
 ### 6.6 ☐ Write the core result before any extension (§19)
 

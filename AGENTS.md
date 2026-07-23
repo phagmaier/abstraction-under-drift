@@ -10,9 +10,10 @@ for being too slow. It is **gone** — deleted in `d9281e2`, not archived under
 values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
-> **Status:** everything through Phase 6.2 is done and green (`cargo test`,
-> 311 tests). The Stage 3 core run is complete and validated; see
-> `docs/core_run_report.md`. Every `src/` module exists.
+> **Status:** everything through Phase 6.3 is done and green (`cargo test`,
+> 327 tests). The Stage 3 core run is complete and validated; see
+> `docs/core_run_report.md`, and `docs/required_outputs.md` for the §18
+> figures and tables it produced. Every `src/` module exists.
 >
 > The exact base-complexity tables are frozen in `benchmarks/base_complexity/`.
 > Complexity bins were chosen at the §10.1 gate on 2026-07-20 and live in
@@ -35,21 +36,22 @@ not a live comparison.
 ## Get running
 
 ```bash
-cargo test              # 310 tests: 276 unit + 5 cli + 1 artifact + 15 contract + 7 mining + 6 parity
+cargo test              # 327 tests: 286 unit + 6 analysis + 1 artifact + 15 contract + 7 mining + 6 parity
 cargo test --release    # the full-universe enumeration tests are much faster here
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The binary is `aud <subcommand>`. `mincost`, `leverage-gate`, `manifest`, and
-`run` are implemented; `taskgen`, `price`, `mine`, and `analyze` are reserved
-names that exit non-zero.
+The binary is `aud <subcommand>`. `mincost`, `leverage-gate`, `manifest`,
+`run`, and `analyze` are implemented; `taskgen`, `price`, and `mine` are
+reserved names that exit non-zero.
 
 ```bash
 aud manifest --seed 20260720 --streams 12   # prints the pool audit, writes nothing
 aud manifest ... --inspected-by WHO --note TEXT   # freezes the manifest
 aud run --config configs/pilot.json --manifest benchmarks/manifest/benchmark_manifest.json \
         --streams 1 --tasks 500 --run-id pilot-s0
+aud analyze --run runs/stage3-core-12s      # every §18 figure and table, ~19 s
 ```
 
 The frozen `N=8` Stage 3 run took **290.1 s** and 2.79 GiB monitored peak RSS
@@ -147,10 +149,15 @@ src/
   stats.rs        DONE ✅  §13 statistical design: stream-level percentile
                            bootstrap, hierarchical regime×bin bootstrap, paired
                            contrasts, McNemar summaries, Spearman (§12.7), Holm
+  analysis.rs     DONE ✅  reads `runs/<id>/` back into StreamOutcomes; the §12.7
+                           individual concept-pricing pass; §12.8 event scoring
+  figures.rs      DONE ✅  the §18 outputs: hand-rolled multi-panel SVG, the
+                           §18.2 tables, the scatter, the reuse DAG
   main.rs         PART ⬜  `aud <subcommand>` dispatcher; `mincost`, `leverage-gate`,
                            `manifest`, and `run` are wired; four names remain reserved
 
 tests/
+  analysis_outputs.rs         the §18 round trip: write a run, reload it, redraw everything
   python_parity.rs            frozen expected values captured from the Python reference
   experiment_contract.rs      executable form of docs/experiment_contract.md
   mining.rs                   miner ↔ enumerator ↔ pricing integration
@@ -162,6 +169,8 @@ docs/
   experiment_contract.md        the frozen conventions
   preregistration.md            skeleton, filled in at §22.5
 examples/
+  load_probe.rs      reloads a saved run and prints what the §18 figures will see
+  leverage_probe.rs  timing probe for the §12.7 individual concept-pricing pass
   mine_scale.rs      miner timing probe over enumerated corpora
   bin_survey.rs      exact cost distribution + reachable targets per regime (§10.1)
   pool_probe.rs      generates a full-sized pool against the exact tables
@@ -189,6 +198,15 @@ the bridge that turns an `Abstraction` into a callable search `Operator`.
 logical candidate rank *is* the experiment's cost unit. `pricing.rs` turns one
 enumeration run into an O(1) per-task price lookup. `mine.rs` learns new
 operators from solved programs.
+
+`analysis.rs` and `figures.rs` are downstream of everything else and never
+write into a run: `analysis.rs` reconstructs `StreamOutcome`s from
+`runs/<id>/*.jsonl` and hands them to the *same* `metrics`/`stats` code the run
+used — a second implementation of a metric would be free to drift from the one
+the result was computed with. Two fields do not survive the round trip exactly
+and both are documented rather than guessed: `priced_libraries` (the index is
+deduplicated run-wide, so it is rebuilt by hash) and `cache_stats` (written once
+per run, so it lives on `LoadedRun`). Neither feeds a §18 number.
 
 `metrics.rs` is the read-only end: a pure function of a finished run's rows,
 with no enumerator, policy, or manifest in reach. `RunIndex` establishes the
@@ -251,10 +269,21 @@ failure → `MineError`.
 
 ## Known gaps (do not assume these work)
 
-- **Four subcommands exist.** `mincost`, `leverage-gate`, `manifest`, and `run`
-  are wired end to end; `taskgen`, `price`, `mine`, and `analyze` are reserved
-  names that exit non-zero. `aud manifest` gates on a recorded human inspection
-  of the pool audit — that gate is real, not advisory.
+- **Five subcommands exist.** `mincost`, `leverage-gate`, `manifest`, `run`,
+  and `analyze` are wired end to end; `taskgen`, `price`, and `mine` are
+  reserved names that exit non-zero. `aud manifest` gates on a recorded human
+  inspection of the pool audit — that gate is real, not advisory.
+- **`aud analyze` prices, but never synthesizes.** Redrawing a figure re-reads
+  saved rows only. The one recomputation is §12.7's `base` vs `base + concept`
+  pricing (41 concepts, ~17 s), which caches to `analysis/leverage.json` and
+  carries the budget and cost-model id it was taken under;
+  `LeverageMeasurements::check` refuses a cache from different pricing
+  conditions rather than plotting incomparable numbers. Two successive redraws
+  are byte-identical.
+- **Two parts of §12.7 are still unmeasured.** Mining-corpus leverage and
+  leave-one-out marginal leverage for a preregistered sample. The three held-out
+  groups (next block, same-regime cross-stream holdout, later regimes) are
+  measured. `docs/required_outputs.md` says which is which.
 - **Meta-cost pricing time is shared, deliberately.** `MetaCost::pricing_seconds`
   is charged to whichever condition first enumerated a vocabulary, so a policy
   that selected a library an earlier policy had already priced looks free.
@@ -303,6 +332,7 @@ failure → `MineError`.
 | `docs/pilot_report.md` | The Stage 3 pilot: feasibility, the compression-vs-leverage finding, and what must be frozen before the core run. |
 | `docs/full_run_report.md` | The pilot-stage 12-stream `N=3` run: four of five learned policies beat FLAT, but T collapsed and stream 7 mined nothing. Not Stage 3. |
 | `docs/core_run_report.md` | The preregistered, validated Stage 3 `N=8` result and primary task-metric contrasts. This is the current core evidence. |
+| `docs/required_outputs.md` | The §18 figures and tables produced from that run, how to regenerate them, and primary contrast 5 (Spearman ρ = −0.300, interval excludes zero — the preregistered direction is reversed). |
 | `docs/stream7_blackout.md` | Diagnosis of the pilot §4 stream-7 blackout (§5.3): corpus size × greedy rank × the size filter. Confirmed and reproducible via `blackout_probe`. |
 | `README.md` | Project-level introduction — the question, the design, the policies. |
 

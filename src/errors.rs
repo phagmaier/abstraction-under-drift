@@ -817,3 +817,85 @@ pub enum ParseError {
     #[error("trailing input at position {position} in {input:?}")]
     TrailingInput { position: usize, input: String },
 }
+
+/// A saved run could not be read back, or could not support a §18 output.
+///
+/// Reloading is the only path §18's figures have to the evidence, so every
+/// variant here is a refusal to draw a plot from rows that do not mean what the
+/// figure would claim.  A missing file, a row that names a policy the run never
+/// declared, or an abstraction whose recorded definition no longer hashes to its
+/// recorded concept id are all cases where a chart would still render — and
+/// would be wrong.
+#[derive(Debug, Error)]
+pub enum AnalysisError {
+    #[error("run directory {path} has no {file}; §18 figures regenerate from saved rows only")]
+    MissingArtifact { path: String, file: &'static str },
+
+    #[error("{file} line {line}: {message}")]
+    MalformedRow {
+        file: &'static str,
+        line: usize,
+        message: String,
+    },
+
+    #[error("{file}: missing or malformed field {field}")]
+    MalformedField { file: &'static str, field: String },
+
+    #[error(
+        "stream {stream_id} ({policy}) records library hash {library_hash}, which the pricing \
+         index does not contain; the saved run is incomplete"
+    )]
+    UnknownLibraryHash {
+        stream_id: u32,
+        policy: &'static str,
+        library_hash: String,
+    },
+
+    #[error(
+        "concept {concept_id} has recorded definition {definition:?}, which expands to concept \
+         id {computed}; the saved abstraction rows are inconsistent"
+    )]
+    ConceptIdentityMismatch {
+        concept_id: String,
+        definition: String,
+        computed: String,
+    },
+
+    #[error(
+        "the saved leverage measurements were taken under cost model {found:?} at budget \
+         {found_budget}, but this run used {expected:?} at budget {expected_budget}"
+    )]
+    LeverageProvenanceMismatch {
+        found: String,
+        found_budget: u64,
+        expected: String,
+        expected_budget: u64,
+    },
+
+    #[error(transparent)]
+    Json(#[from] JsonError),
+
+    #[error(transparent)]
+    Schema(#[from] SchemaError),
+
+    #[error(transparent)]
+    Ast(#[from] AstError),
+
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+
+    #[error(transparent)]
+    Operator(#[from] OperatorError),
+
+    #[error(transparent)]
+    Pricing(#[from] PricingError),
+
+    #[error(transparent)]
+    Metrics(#[from] MetricsError),
+
+    #[error(transparent)]
+    Stats(#[from] StatsError),
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}

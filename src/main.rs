@@ -10,7 +10,12 @@ use std::process::ExitCode;
 
 use std::path::{Path, PathBuf};
 
+use aud::analysis::{
+    LEVERAGE_FILENAME, LeverageMeasurements, load_run, measure_concept_leverage, recursive_reuse,
+};
 use aud::benchmark::{BenchmarkBundle, BenchmarkConfig, load_benchmark_manifest};
+use aud::enumerator::CostModel;
+use aud::figures::{bootstrap_provenance, write_all};
 use aud::leverage::{render_report, run_stage_one};
 use aud::mincost::{
     self, ARTIFACT_FILENAME, CliOptions, DEFAULT_ARTIFACT_DIRECTORY, load_base_complexity_artifact,
@@ -33,9 +38,26 @@ Subcommands:
   taskgen        Generate structured task streams (not yet implemented)
   price          Price tasks under a search library (not yet implemented)
   mine           Mine abstractions from solved programs (not yet implemented)
-  analyze        Analyze completed experiment runs (not yet implemented)";
+  analyze        Regenerate the §18 figures and tables from a saved run";
 
-const FUTURE_SUBCOMMANDS: [&str; 4] = ["taskgen", "price", "mine", "analyze"];
+const FUTURE_SUBCOMMANDS: [&str; 3] = ["taskgen", "price", "mine"];
+
+const ANALYZE_USAGE: &str = "\
+usage: aud analyze --run DIR [options]
+
+Regenerates every §18 required output into <run>/analysis/ from the saved rows.
+Nothing is re-synthesized: no task is re-attempted and no policy is re-run.
+
+Options:
+  --run DIR       A finished run directory, e.g. runs/stage3-core-12s (required)
+  --output DIR    Where to write the outputs (default <run>/analysis)
+  --remeasure     Re-price base vs base + concept for every promoted concept
+                  (§12.7), overwriting the cached analysis/leverage.json
+  --no-leverage   Refuse to price; fail if no cached measurement exists
+
+The §12.7 individual-concept pricing pass is the one expensive step. It runs
+once, caches to analysis/leverage.json, and every figure afterwards regenerates
+from that file.";
 
 const MANIFEST_USAGE: &str = "\
 usage: aud manifest [options]
@@ -87,6 +109,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         "leverage-gate" => run_leverage_gate(remaining),
         "manifest" => run_manifest(remaining),
         "run" => run_experiment_cli(remaining),
+        "analyze" => run_analyze(remaining),
         command if FUTURE_SUBCOMMANDS.contains(&command) => {
             eprintln!("aud {command}: not yet implemented");
             ExitCode::FAILURE
@@ -506,6 +529,178 @@ fn run_seed_manifest(
         );
     }
     seeds
+}
+
+/// `aud analyze` — regenerate every §18 output from a run already on disk.
+///
+/// The §12.7 individual-concept pricing pass is deliberately a cached side
+/// artifact rather than something recomputed per figure: a figure whose numbers
+/// depend on when it was drawn is not reproducible, and re-pricing on every
+/// redraw would tempt exactly that.
+fn run_analyze(arguments: &[String]) -> ExitCode {
+    let mut run_directory: Option<PathBuf> = None;
+    let mut output: Option<PathBuf> = None;
+    let mut remeasure = false;
+    let mut allow_pricing = true;
+
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--help" | "-h" => {
+                println!("{ANALYZE_USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "--remeasure" => {
+                remeasure = true;
+                index += 1;
+                continue;
+            }
+            "--no-leverage" => {
+                allow_pricing = false;
+                index += 1;
+                continue;
+            }
+            option @ ("--run" | "--output") => {
+                let Some(value) = arguments.get(index + 1) else {
+                    eprintln!("aud analyze: {option} requires a path");
+                    return ExitCode::from(2);
+                };
+                if option == "--run" {
+                    run_directory = Some(PathBuf::from(value));
+                } else {
+                    output = Some(PathBuf::from(value));
+                }
+                index += 2;
+            }
+            other => {
+                eprintln!("aud analyze: unknown option {other}");
+                eprintln!("\n{ANALYZE_USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    let Some(root) = run_directory else {
+        eprintln!("aud analyze: --run is required");
+        eprintln!("\n{ANALYZE_USAGE}");
+        return ExitCode::from(2);
+    };
+
+    let run = match load_run(&root) {
+        Ok(run) => run,
+        Err(error) => {
+            eprintln!("aud analyze: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "run {} — {} conditions, {} streams, B = {}",
+        run.provenance.run_id,
+        run.streams.len(),
+        run.stream_ids().len(),
+        run.config.budget
+    );
+    println!("{}", bootstrap_provenance(&run));
+
+    let cost_model = CostModel::default();
+    let directory = output.unwrap_or_else(|| run.analysis_directory());
+    let leverage_path = run.analysis_directory().join(LEVERAGE_FILENAME);
+
+    let cached = if remeasure {
+        None
+    } else {
+        match leverage_path.exists() {
+            true => match LeverageMeasurements::load(&leverage_path) {
+                Ok(measurements) => match measurements.check(&run.config, &cost_model) {
+                    Ok(()) => Some(measurements),
+                    Err(error) => {
+                        eprintln!("aud analyze: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                Err(error) => {
+                    eprintln!("aud analyze: {}: {error}", leverage_path.display());
+                    return ExitCode::FAILURE;
+                }
+            },
+            false => None,
+        }
+    };
+
+    let leverage = match cached {
+        Some(measurements) => {
+            println!(
+                "leverage  cached  {} promotions, {} concepts  ({})",
+                measurements.rows.len(),
+                measurements.concepts_priced,
+                leverage_path.display()
+            );
+            measurements
+        }
+        None if !allow_pricing => {
+            eprintln!(
+                "aud analyze: --no-leverage was given but {} does not exist; \
+                 §18.3 and §18.4 need the §12.7 measurement",
+                leverage_path.display()
+            );
+            return ExitCode::FAILURE;
+        }
+        None => {
+            println!("leverage  pricing base vs base + concept for every promoted concept (§12.7)");
+            let measured =
+                match measure_concept_leverage(&run, &cost_model, &mut |done, total, concept| {
+                    eprint!("\r          [{done}/{total}] {concept}");
+                    if done == total {
+                        eprintln!();
+                    }
+                }) {
+                    Ok(measured) => measured,
+                    Err(error) => {
+                        eprintln!("\naud analyze: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+            if let Err(error) = measured.save(&leverage_path) {
+                eprintln!("aud analyze: {error}");
+                return ExitCode::FAILURE;
+            }
+            println!(
+                "leverage  measured {} promotions, {} concepts in {:.1}s  ({})",
+                measured.rows.len(),
+                measured.concepts_priced,
+                measured.pricing_seconds,
+                leverage_path.display()
+            );
+            measured
+        }
+    };
+
+    let report = match recursive_reuse(&run, &leverage) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("aud analyze: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "§12.8    {} raw promotions, {} nested, {} validated events",
+        report.raw_promotions,
+        report.nested_promotions,
+        report.validated().len()
+    );
+
+    match write_all(&run, &leverage, &report, &directory) {
+        Ok(paths) => {
+            for path in paths {
+                println!("wrote     {}", path.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("aud analyze: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn print_usage() {

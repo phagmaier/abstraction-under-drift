@@ -1,10 +1,12 @@
 //! Exact Boolean semantics for the 4-input universe.
 
 pub mod abstraction;
+pub mod analysis;
 pub mod ast;
 pub mod benchmark;
 pub mod enumerator;
 pub mod errors;
+pub mod figures;
 pub mod leverage;
 pub mod metrics;
 pub mod mincost;
