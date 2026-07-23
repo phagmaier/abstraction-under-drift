@@ -10,12 +10,22 @@ for being too slow. It is **gone** — deleted in `d9281e2`, not archived under
 values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
-> **Status:** everything through Phase 6.5 is done and green (`cargo test`,
-> 327 tests), except 6.4's leave-one-out sample, which is an undeclared
-> decision rather than an unwritten function. The Stage 3 core run is complete
-> and validated; see `docs/core_run_report.md`, and `docs/required_outputs.md`
-> for the §18 figures and the §12.7/§12.8 results. Every `src/` module exists.
-> **Phase 6.6 — writing the core result — is the next milestone.**
+> **Status:** Phase 6 is done and green (`cargo test`, 327 tests), except 6.4's
+> leave-one-out sample, which is an undeclared decision rather than an unwritten
+> function. The Stage 3 core run is complete and validated; see
+> `docs/core_run_report.md`, and `docs/required_outputs.md` for the §18 figures
+> and the §12.7/§12.8 results. Every `src/` module exists.
+>
+> **The core result is written: `docs/core_result.md`.** Read it before anything
+> in Phase 7. Four preregistered contrasts supported, two reversed (replay in
+> P′; compression-vs-leverage, ρ = −0.300), one null (the S-shift debt window).
+> The prespecified best learned policy (`WINDOW-C`) beats FLAT on both
+> registered endpoints, but the whole win is parity-regime leverage: every
+> learned policy is *worse* than FLAT in T while ORACLE gains 7.4M candidates
+> per stream there. That gap is the run's central negative finding — the domain
+> holds the leverage and the mining corpus does not hold the syntax.
+> **Phase 7 (Stage 4 robustness, `N=16` first) is the next milestone.** No
+> robustness arm may replace the primary result, and none has been run.
 >
 > The exact base-complexity tables are frozen in `benchmarks/base_complexity/`.
 > Complexity bins were chosen at the §10.1 gate on 2026-07-20 and live in
@@ -29,8 +39,8 @@ not a live comparison.
 > `docs/core_run_report.md` before touching policies or the miner.** The first
 > two are pilot-stage diagnostics. `docs/preregistration.md` then froze the
 > Stage 3 design at `N=8`, `min_expanded_operator_nodes=4`; run
-> `stage3-core-12s` is the current core evidence. Do not mix pilot and core
-> findings or retune the frozen design.
+> `stage3-core-12s` is the current core evidence and `docs/core_result.md` is
+> what it means. Do not mix pilot and core findings or retune the frozen design.
 >
 > `to-do.md` is the ordered plan being worked through; its Phase 0 is stale
 > (both items are done).
@@ -339,6 +349,7 @@ failure → `MineError`.
 | `docs/pilot_report.md` | The Stage 3 pilot: feasibility, the compression-vs-leverage finding, and what must be frozen before the core run. |
 | `docs/full_run_report.md` | The pilot-stage 12-stream `N=3` run: four of five learned policies beat FLAT, but T collapsed and stream 7 mined nothing. Not Stage 3. |
 | `docs/core_run_report.md` | The preregistered, validated Stage 3 `N=8` result and primary task-metric contrasts. This is the current core evidence. |
+| `docs/core_result.md` | **The core write-up (§19/§29).** All five preregistered contrast families including the two reversals and the null; the §19 interpretation table marked against the run; conclusions separated into primary / secondary / exploratory / implementation / speculative / non-claims. Written before any Stage 4 arm. |
 | `docs/required_outputs.md` | The §18 figures and tables produced from that run, how to regenerate them, and primary contrast 5 (Spearman ρ = −0.300, interval excludes zero — the preregistered direction is reversed). |
 | `docs/stream7_blackout.md` | Diagnosis of the pilot §4 stream-7 blackout (§5.3): corpus size × greedy rank × the size filter. Confirmed and reproducible via `blackout_probe`. |
 | `README.md` | Project-level introduction — the question, the design, the policies. |

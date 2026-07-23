@@ -2564,45 +2564,70 @@ When no validated events exist:
 
 # 29. Write the Core Result Before Extensions
 
+**Done — `docs/core_result.md`**, written from `runs/stage3-core-12s` before any
+Stage 4 arm was run.
+
 ## 29.1 Report the preregistered comparisons
 
-- [ ] `HISTORY-C` versus `APPEND-C`.
-- [ ] `REPLAY-C` versus `WINDOW-C` in P′.
-- [ ] `APPEND-C` versus `FLAT` immediately after S and T shifts.
-- [ ] Best learned policy versus `FLAT`.
-- [ ] Compression score versus next-block leverage.
+- [x] `HISTORY-C` versus `APPEND-C`. −11,193,304 [−15,115,807, −6,831,104]; supported.
+- [x] `REPLAY-C` versus `WINDOW-C` in P′. +1,313,639 [+329,143, +2,490,121]; **reversed**.
+- [x] `APPEND-C` versus `FLAT` immediately after S and T shifts. S: −102,852
+      [−403,705, +239,638], **null**. T: +669,013 [+386,248, +932,071]; supported.
+- [x] Best learned policy versus `FLAT`. `WINDOW-C`, selected by the frozen rule:
+      −15,650,538 [−20,565,217, −10,049,269] cost and +3.53 pp
+      [+0.47, +6.67] solve rate; supported, and labelled a same-sample
+      selected-best comparison everywhere it appears.
+- [x] Compression score versus next-block leverage. ρ = −0.300
+      [−0.377, −0.228]; **reversed**.
 
 
 ## 29.2 Report negative results honestly
 
 Explicitly discuss when:
 
-- [ ] no learned policy beats FLAT;
-- [ ] APPEND-C does not incur debt;
-- [ ] WINDOW-C does not adapt faster;
-- [ ] replay does not help returning regimes;
-- [ ] the miner does not recover oracle-like concepts;
-- [ ] recursive reuse does not occur;
-- [ ] compression predicts leverage strongly;
-- [ ] only unrealistic junk libraries create pollution.
+- [x] no learned policy beats FLAT — *did not occur*; four of five beat it on
+      cost and the prespecified best beats it on both endpoints. Stated as not
+      applying rather than quietly omitted (core_result §5.1).
+- [x] APPEND-C does not incur debt — *partially*; demonstrated at the T shift,
+      **not** demonstrated at the S shift (§5.2).
+- [x] WINDOW-C does not adapt faster — *occurred*; its shift penalties are
+      indistinguishable from HISTORY-C's and REPLAY-C's (§5.3).
+- [x] replay does not help returning regimes — *occurred*; contrast 2 reversed
+      (§5.4).
+- [x] the miner does not recover oracle-like concepts — *partially*; XOR 12/12
+      streams, MUX 6/12 but never during S and with 0.000 forward leverage, MAJ
+      0/12 (§5.5, exploratory).
+- [x] recursive reuse does not occur — *did not occur*; 427 of 493 promotions
+      validate, 131 are dependencies of another validated event (§5.6).
+- [x] compression predicts leverage strongly — *did not occur*; it predicts
+      negatively (§5.7).
+- [x] only unrealistic junk libraries create pollution — *did not occur*;
+      `APPEND-C` pollutes with no adversarial input (§5.8).
 
 
 ## 29.3 Separate conclusions
 
-- [ ] Claims supported by the primary experiment.
-- [ ] Secondary findings.
-- [ ] Exploratory findings.
-- [ ] Implementation observations.
-- [ ] Speculative implications.
-- [ ] Explicit non-claims.
+- [x] Claims supported by the primary experiment. core_result §8.1.
+- [x] Secondary findings. §8.2.
+- [x] Exploratory findings. §8.3, including the post-hoc motif-recovery check.
+- [x] Implementation observations. §8.4.
+- [x] Speculative implications. §8.5, flagged as speculation.
+- [x] Explicit non-claims. §8.6, carried forward from preregistration §3.
 
 
 ## Core write-up gate
 
-- [ ] Core findings are written before robustness extensions.
-- [ ] Conclusions match the scale of the experiment.
-- [ ] Failed hypotheses are not hidden.
-- [ ] Meta-cost is reported alongside task-search cost.
+- [x] Core findings are written before robustness extensions. No Stage 4 arm has
+      been run.
+- [x] Conclusions match the scale of the experiment. `n = 12` streams, not 6,000
+      tasks; the selected-best caveat is restated at every occurrence; per-regime
+      differences are point estimates labelled secondary because the frozen
+      analysis code produces no intervals for them.
+- [x] Failed hypotheses are not hidden. Two reversals and one null are in the
+      same table, in the same tone, as the four supported contrasts.
+- [x] Meta-cost is reported alongside task-search cost, with the shared-pricing
+      disclosure and the note that seconds and logical candidate rank are not
+      commensurable (core_result §6).
 
 
 ---
@@ -2893,7 +2918,7 @@ Use this section as the high-level progress tracker.
     - [ ] adaptation;
     - [ ] library dynamics;
     - [ ] statistics.
-- [ ] **16. Write core result**
+- [x] **16. Write core result** — `docs/core_result.md`
 - [ ] **17. Robustness**
 - [ ] **18. Optional extensions**
 

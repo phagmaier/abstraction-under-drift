@@ -498,12 +498,27 @@ direction is reversed.** See `docs/required_outputs.md`.
       corpus leverage is printed beside the forward measure without ever
       counting towards condition 3.
 
-### 6.6 ☐ Write the core result before any extension (§19)
+### 6.6 ☑ Write the core result before any extension (§19)
 
-- [ ] Report the preregistered comparisons, including negative results, at the
-      scale the experiment supports.
-- [ ] Use §19's interpretation table honestly — "no learned policy beats FLAT" is
-      a valid finding, not a cue to add mechanisms until something wins.
+**Written: `docs/core_result.md`.** Four preregistered contrasts supported, two
+reversed (contrast 2, replay in P′; contrast 5, ρ = −0.300), one null (3-S).
+
+- [x] Report the preregistered comparisons, including negative results, at the
+      scale the experiment supports. All five contrast families are in §2, with
+      the reversals and the null stated in the same table and the same tone as
+      the supported ones. §8 separates primary / secondary / exploratory /
+      implementation / speculative / non-claims, and §9 names what is not
+      measured.
+- [x] Use §19's interpretation table honestly — "no learned policy beats FLAT" is
+      a valid finding, not a cue to add mechanisms until something wins. §7 marks
+      every §19 row against the run rather than selecting from them: four
+      contradicted, one does not apply, and the central negative finding is that
+      every learned policy loses to FLAT in T (+3.9M to +7.3M per stream) while
+      ORACLE gains 7.4M there. §8.3 records the exploratory motif check behind
+      it — XOR recovered in 12/12 streams, MUX in 6/12 but never during S, MAJ
+      in 0/12.
+- [x] No mechanism was added. Stage 4 is unblocked and `N=16` is the first arm,
+      per preregistration §13.
 
 ---
 
