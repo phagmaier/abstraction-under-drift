@@ -460,37 +460,43 @@ Diagnosis written up in `docs/stream7_blackout.md`; reproduce with
 - [x] SVG output hand-rolled, following `mincost::write_histogram`. No plotting
       crate; `src/figures.rs` owns one `Panel` abstraction and a `write!` body.
 
-### 6.4 ☐ Stage 5 — compression vs leverage (§12.7)
+### 6.4 ◐ Stage 5 — compression vs leverage (§12.7)
 
-§18.3 required most of this, so it already exists in `analysis/leverage.json`;
-what is left is marked below. **Contrast 5 is now estimated** — see
-`docs/required_outputs.md`.
+Everything except leave-one-out is done and lives in `analysis/leverage.json`.
+**Contrast 5 is estimated: ρ = −0.300, [−0.377, −0.228] — the preregistered
+direction is reversed.** See `docs/required_outputs.md`.
 
 - [x] Price `base` vs `base + concept` for every promoted concept. 41 distinct
       concepts, 493 promotions, ~17 s. Nested concepts are flattened to base and
       their concept id re-derived, which proves the flattened operator is the
       same operator rather than assuming it.
-- [ ] Leverage on: its mining corpus; **same-regime holdout ✓**; **next 25
-      chronological tasks ✓**; **each later regime ✓**. Mining-corpus leverage
-      is the one group not yet measured.
-- [ ] Leave-one-out marginal leverage for a small **preregistered** sample. The
-      sample has not been declared; declaring it is a decision, not a task.
+- [x] Leverage on: its mining corpus; same-regime holdout; next 25 chronological
+      tasks; each later regime. The corpus group is measured as the solved tasks
+      the condition had *available* before the promoting checkpoint — §12.7's own
+      word, and the only definition the saved rows support, since a policy's
+      window or RNG reservoir is internal state. It is reported beside the
+      forward measures and **never** counted as held-out utility.
+- [ ] Leave-one-out marginal leverage for a small **preregistered** sample.
+      The sample was never declared, and declaring one now — with ρ already
+      known to be negative — would be post-hoc. If run, it must be labelled
+      exploratory. This is a decision, not a task.
 - [x] Spearman correlation + scatter with intervals.
 
-### 6.5 ☐ Validated recursive-abstraction events (§12.8)
-
-§18.4 produces this tally; it is left open only because 6.4's mining-corpus
-group is still missing from the held-out evidence.
+### 6.5 ☑ Validated recursive-abstraction events (§12.8)
 
 - [x] Count only if: mined from ≥3 earlier solutions; used outside its mining
       corpus; positive measured leverage on ≥1 held-out group; optionally a
-      dependency of a later abstraction meeting 1–3. Condition 1 is satisfied by
-      the run-wide filter (`min_distinct_task_solutions = 3`) rather than by
-      per-candidate evidence, and `analysis/recursive_reuse.md` says so; a run
-      with a lower threshold is reported as *unverifiable*, not counted anyway.
+      dependency of a later abstraction meeting 1–3. 427 of 493 promotions
+      validate; 131 are also a dependency of another validated event. Condition
+      1 is satisfied by the run-wide filter (`min_distinct_task_solutions = 3`)
+      rather than per-candidate evidence, and `analysis/recursive_reuse.md` says
+      so; a run with a lower threshold is reported as *unverifiable*, not
+      counted anyway.
 - [x] Report raw promotions separately. Dependency depth without held-out utility
       is not evidence of hierarchy. Each condition is also reported alone, so
-      "427 of 493" cannot hide which condition did the work.
+      "427 of 493" cannot hide which condition did the work, and in-sample
+      corpus leverage is printed beside the forward measure without ever
+      counting towards condition 3.
 
 ### 6.6 ☐ Write the core result before any extension (§19)
 

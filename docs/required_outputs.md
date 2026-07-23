@@ -44,9 +44,9 @@ them is, which is what §18.5 asks for. SHA-256 of the outputs as generated from
 | `primary_figure.svg` | `3d5a74e3c801cf315600412f84ecab28d4e9b9e4113d96ece3651714906b97f4` |
 | `policy_comparison.md` | `30a6c192931d2342bcb321552ac57b730f6d9b670e3e67f4c0a589e594a3a203` |
 | `policy_comparison.json` | `4c8a20d5e6ad44f323b3a4b2425feb9c32cffe5744f64a1bbb8724256f75b512` |
-| `compression_leverage.svg` | `f856e633833ff59ef0f1f876eea0f77af05ae8e73759c32028932ad544cf6afe` |
+| `compression_leverage.svg` | `a01d93644871eb9c2f7cf1b383c17414480816115019a11f41607159f3b5808b` |
 | `recursive_reuse.svg` | `ffc56e05172658abb608d218807a007c1ca082aca648f0bc064309df7ea7d285` |
-| `recursive_reuse.md` | `cd62f8ebe22c4a2b60e83dcbc7ff883213e247f09ac998c8abaad1dba9b5f601` |
+| `recursive_reuse.md` | `959a55952eb14687a95cd7709687fba77c8b24e11efa25e0d372b681b80f2e0a` |
 
 `leverage.json` is deliberately not hashed here: every measured value in it is
 reproducible, but it also records `pricing_seconds` — the §12.9 disclosure of
@@ -144,6 +144,51 @@ low-utility P and P′ concepts. Median next-block leverage by regime at creatio
 negative. This is the same qualitative finding the pilot reported, now measured
 by individual pricing rather than inferred from active-library performance.
 
+### In-sample versus forward — the mechanism
+
+§12.7's first group, leverage on the corpus the concept was mined from, is
+measured too. It is **in-sample by construction** and is excluded from §12.8's
+condition 3: the concept was mined from those tasks, so a gain there is
+compression, not transfer, and counting it as held-out utility would validate
+memorization.
+
+Its value is the comparison. Median leverage across all 493 promotions:
+
+| Group | Median charged log gain |
+|---|---:|
+| Mining corpus (in-sample) | 1.884 |
+| Next block (held out) | 0.580 |
+| Same-regime cross-stream holdout (held out) | 0.324 |
+
+Split by regime at creation, the gap is where the whole finding lives:
+
+| Regime at creation | Promotions | Corpus (in-sample) | Next block (held out) |
+|---|---:|---:|---:|
+| P | 192 | 2.711 | 2.168 |
+| S | 123 | 2.023 | **0.000** |
+| T | 71 | 1.149 | **0.000** |
+| P′ | 71 | 0.960 | 0.942 |
+| MIX | 36 | 0.792 | **0.000** |
+
+In P and P′ the concepts that compress also transfer, losing about 20% and 2%
+of their in-sample gain respectively. In S, T and MIX the entire in-sample gain
+vanishes: the median forward leverage is exactly zero. **164 of 493 promotions**
+show that shape outright — corpus leverage above 0.5 with next-block leverage at
+or below zero.
+
+That is the mechanism behind ρ = −0.300. The miner is not failing to compress;
+it is compressing S/T/MIX corpora successfully and buying nothing forward,
+while the concepts that do transfer are low-utility parity concepts. It also
+lines up with the T solve-rate collapse in `docs/core_run_report.md` §2 — those
+are one finding, not three.
+
+The corpus is defined as the solved tasks this condition had **available** to
+mine from before the promoting checkpoint, which is §12.7's own word. Which
+subset a policy actually sampled — `WINDOW-C`'s window, `REPLAY-C`'s RNG
+reservoir — is a function of the policy's internal state and is not
+reconstructible from results, so the available corpus is measured and the
+superset relation stated rather than a window guessed at.
+
 ## §18.4 Recursive reuse
 
 | Quantity | Count |
@@ -189,9 +234,9 @@ stripping the measured gains from a run whose nesting is intact.
 
 ## What is not here
 
-- **Mining-corpus leverage** (§12.7's first group) is not measured. The three
-  held-out groups are.
 - **Leave-one-out marginal leverage** for a preregistered sample (§12.7,
-  to-do 6.4) is not measured; the sample has not been declared.
+  to-do 6.4) is not measured. The sample has not been declared, and declaring
+  one now — after ρ is known to be negative — would be post-hoc. If it is run,
+  it has to be labelled exploratory, not preregistered.
 - Formal p-values are not computed, per `docs/preregistration.md` §11. Effect
   sizes and 95% intervals are primary and are reported when they include zero.

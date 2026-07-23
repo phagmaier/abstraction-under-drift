@@ -1645,6 +1645,26 @@ pub fn policy_comparison(run: &LoadedRun) -> Result<PolicyComparison, AnalysisEr
 // 18.3  Compression versus leverage
 // ---------------------------------------------------------------------------
 
+/// A one-line §12.7 summary of in-sample against forward leverage.
+///
+/// This is the comparison the negative compression/leverage correlation is
+/// about: a concept that compresses its own corpus and then saves nothing has
+/// overfit it, and the two medians side by side are the cheapest way to say so.
+pub fn corpus_versus_forward(leverage: &LeverageMeasurements) -> String {
+    let collect = |select: fn(&ConceptLeverage) -> Option<f64>| -> Vec<f64> {
+        leverage.rows.iter().filter_map(select).collect()
+    };
+    let corpus = collect(|row| row.corpus_leverage);
+    let next = collect(|row| row.next_block_leverage);
+    let holdout = collect(|row| row.holdout_leverage);
+    format!(
+        "median leverage — mining corpus (in-sample) {}, next block {}, same-regime holdout {}",
+        format_optional(crate::stats::median(&corpus), 4),
+        format_optional(crate::stats::median(&next), 4),
+        format_optional(crate::stats::median(&holdout), 4),
+    )
+}
+
 /// The §12.7 correlation as reported on §18.3's figure.
 pub struct CompressionLeverage {
     pub svg: String,
@@ -1754,12 +1774,22 @@ pub fn compression_leverage(
     draw_scatter_legend(&mut svg, width - 190.0, 120.0);
     svg.text(
         width / 2.0,
-        height - 16.0,
+        height - 32.0,
         "middle",
         11.0,
         "#555555",
         "Compression score is the miner's exact MDL net utility at promotion. Only the most \
          extreme and most misleading concepts are labelled.",
+    );
+    // The in-sample comparison belongs on this figure even though neither axis
+    // plots it: it is what turns a negative correlation into a mechanism.
+    svg.text(
+        width / 2.0,
+        height - 15.0,
+        "middle",
+        11.0,
+        "#333333",
+        &corpus_versus_forward(leverage),
     );
 
     Ok(CompressionLeverage {
@@ -2332,6 +2362,13 @@ pub fn recursive_reuse_table(report: &RecursiveReuseReport) -> String {
         "Condition 1 basis: {}.\n",
         report.corpus_evidence.describe()
     );
+    let _ = writeln!(
+        markdown,
+        "Condition 3 counts only **held-out** groups: the next chronological block, same-regime \
+         tasks from every other stream, and each strictly later regime. Leverage on the mining \
+         corpus is measured (§12.7) and reported, but never counts here — the concept was mined \
+         from those tasks, so a gain there is compression, not transfer.\n"
+    );
 
     // Each condition separately, because "427 of 493" is a very different claim
     // depending on which condition is doing the work, and the joint count alone
@@ -2398,11 +2435,12 @@ pub fn recursive_reuse_table(report: &RecursiveReuseReport) -> String {
     let _ = writeln!(
         markdown,
         "| Stream | Condition | Concept | Arity | Promoted at | Regime | Utility | Uses outside \
-         corpus | Next-block leverage | Held-out groups | Calls | Called by |"
+         corpus | Corpus leverage (in-sample) | Next-block leverage | Held-out groups | Calls | \
+         Called by |"
     );
     let _ = writeln!(
         markdown,
-        "|---:|---|---|---:|---:|---|---:|---:|---:|---|---:|---:|"
+        "|---:|---|---|---:|---:|---|---:|---:|---:|---:|---|---:|---:|"
     );
     let mut ranked = validated.clone();
     ranked.sort_by(|left, right| {
@@ -2414,7 +2452,7 @@ pub fn recursive_reuse_table(report: &RecursiveReuseReport) -> String {
     for event in ranked {
         let _ = writeln!(
             markdown,
-            "| {} | `{}` | `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | `{}` | `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             event.stream_id,
             policy_label(event.policy),
             short_concept(&event.concept_id),
@@ -2423,6 +2461,7 @@ pub fn recursive_reuse_table(report: &RecursiveReuseReport) -> String {
             event.promotion_regime.label(),
             event.promotion_net_utility,
             event.uses_outside_corpus,
+            format_optional(event.corpus_leverage, 4),
             format_optional(event.next_block_leverage, 4),
             event.positive_leverage_groups.join(", "),
             event.descendants.len(),

@@ -134,6 +134,15 @@ impl LoadedRun {
             .map(|stream| stream.task_metrics.as_slice())
     }
 
+    /// One condition's own task rows — the rows `FLAT`'s sequence cannot supply,
+    /// because whether a task was *solved* is a property of the condition.
+    pub fn condition_tasks(&self, stream_id: u32, policy: PolicyName) -> Option<&[TaskMetric]> {
+        self.streams
+            .iter()
+            .find(|stream| stream.stream_id == stream_id && stream.policy == policy)
+            .map(|stream| stream.task_metrics.as_slice())
+    }
+
     /// Every stream id present, ascending.
     pub fn stream_ids(&self) -> Vec<u32> {
         self.streams
@@ -641,6 +650,17 @@ pub struct ConceptLeverage {
     pub promotion_regime: Regime,
     pub promotion_net_utility: i64,
     pub promotion_corpus_uses: Option<u64>,
+    /// Solved tasks this condition had available to mine from at promotion.
+    pub corpus_tasks: usize,
+    /// Median charged log gain on that corpus — **in-sample by construction**.
+    ///
+    /// §12.7's first group.  It is deliberately excluded from
+    /// [`ConceptLeverage::positive_groups`] and from §12.8's condition 3: the
+    /// concept was mined *from* these tasks, so a gain here is compression, not
+    /// transfer, and counting it as held-out utility would validate memorization.
+    /// Its value is the comparison — a concept with large corpus leverage and
+    /// zero forward leverage has overfit its corpus.
+    pub corpus_leverage: Option<f64>,
     /// Tasks in the next chronological block.
     pub next_block_tasks: usize,
     pub next_block_leverage: Option<f64>,
@@ -667,6 +687,9 @@ impl ConceptLeverage {
     }
 
     /// The held-out groups this concept measurably helped, named for reporting.
+    ///
+    /// The mining corpus is not among them, and must not be: see
+    /// [`ConceptLeverage::corpus_leverage`].
     pub fn positive_groups(&self) -> Vec<String> {
         let mut groups = Vec::new();
         if self.next_block_leverage.is_some_and(|value| value > 0.0) {
@@ -688,6 +711,8 @@ impl ConceptLeverage {
             ("arity", ConfigValue::Int(i64::from(self.arity))),
             ("base_definition", ConfigValue::str(&self.base_definition)),
             ("concept_id", ConfigValue::str(&self.concept_id)),
+            ("corpus_leverage", optional_float(self.corpus_leverage)),
+            ("corpus_tasks", ConfigValue::Int(self.corpus_tasks as i64)),
             ("holdout_leverage", optional_float(self.holdout_leverage)),
             ("holdout_tasks", ConfigValue::Int(self.holdout_tasks as i64)),
             (
@@ -766,6 +791,11 @@ impl ConceptLeverage {
                 .ok_or("unknown promotion_regime")?,
             promotion_net_utility: field_i64(map, "promotion_net_utility")?,
             promotion_corpus_uses: field_optional_u64(map, "promotion_corpus_uses")?,
+            // Required, not optional: a cache written before the corpus group
+            // existed must fail loudly rather than silently report no corpus
+            // measurement at all.
+            corpus_tasks: field_usize(map, "corpus_tasks")?,
+            corpus_leverage: field_optional_f64(map, "corpus_leverage")?,
             next_block_tasks: field_usize(map, "next_block_tasks")?,
             next_block_leverage: field_optional_f64(map, "next_block_leverage")?,
             next_block_solved_base: field_usize(map, "next_block_solved_base")?,
@@ -1036,6 +1066,25 @@ pub fn measure_concept_leverage(
             .first()
             .map_or_else(|| tasks[tasks.len() - 1].regime, |task| task.regime);
 
+        // §12.7's first group: the corpus available when the concept was
+        // learned.  "Available" is the word the spec uses, and it is the one
+        // the saved rows can honour — this condition's own solved tasks from
+        // every block before the promoting checkpoint.  Which subset of that a
+        // policy actually mined (WINDOW-C's window, REPLAY-C's RNG reservoir)
+        // is a function of the policy's internal state and is not
+        // reconstructible from results; measuring the available corpus is a
+        // superset relation that is stated, rather than a window guessed at.
+        let corpus_targets: Vec<TruthTable> = run
+            .condition_tasks(promotion.stream_id, promotion.policy)
+            .map(|rows| {
+                rows.iter()
+                    .filter(|task| task.solved && task.checkpoint < promotion.checkpoint)
+                    .map(|task| task.target_truth_table)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let corpus_leverage = median_log_gain(&corpus_targets, &base, with_concept)?;
+
         let next_targets: Vec<TruthTable> = next_block
             .iter()
             .map(|task| task.target_truth_table)
@@ -1082,6 +1131,8 @@ pub fn measure_concept_leverage(
             promotion_regime,
             promotion_net_utility: promotion.net_utility,
             promotion_corpus_uses: promotion.corpus_uses,
+            corpus_tasks: corpus_targets.len(),
+            corpus_leverage,
             next_block_tasks: next_targets.len(),
             next_block_leverage,
             next_block_solved_base: solved_base,
@@ -1255,6 +1306,9 @@ pub struct RecursiveEvent {
     /// §12.8.3 — held-out groups with positive individual leverage.
     pub positive_leverage_groups: Vec<String>,
     pub next_block_leverage: Option<f64>,
+    /// In-sample leverage on the mining corpus; reported beside the forward
+    /// measure, never counted towards condition 3.
+    pub corpus_leverage: Option<f64>,
     /// Concepts this one is built from, from the saved dependency metadata.
     pub descendants: Vec<String>,
     /// §12.8.4 — later concepts in the same lineage that depend on this one.
@@ -1375,6 +1429,7 @@ pub fn recursive_reuse(
                 uses_outside_corpus: concept.use_count_after_creation,
                 positive_leverage_groups: row.positive_groups(),
                 next_block_leverage: row.next_block_leverage,
+                corpus_leverage: row.corpus_leverage,
                 descendants: concept.descendants.clone(),
                 dependents,
                 has_validated_dependent: false,
@@ -1470,6 +1525,8 @@ mod tests {
                 promotion_regime: Regime::S,
                 promotion_net_utility: 12,
                 promotion_corpus_uses: Some(5),
+                corpus_tasks: 60,
+                corpus_leverage: Some(1.75),
                 next_block_tasks: 25,
                 next_block_leverage: Some(0.5),
                 next_block_solved_base: 10,
@@ -1515,6 +1572,10 @@ mod tests {
             promotion_regime: Regime::P,
             promotion_net_utility: 0,
             promotion_corpus_uses: None,
+            // Large in-sample gain with a negative holdout: the memorization
+            // shape, and it must not count towards §12.8's condition 3.
+            corpus_tasks: 40,
+            corpus_leverage: Some(2.5),
             next_block_tasks: 25,
             next_block_leverage: Some(0.1),
             next_block_solved_base: 0,
@@ -1528,5 +1589,16 @@ mod tests {
             row.positive_groups(),
             vec!["next-block".to_owned(), "later regime MIX".to_owned()]
         );
+
+        // The mining corpus is never a held-out group, however large its gain.
+        let overfit = ConceptLeverage {
+            next_block_leverage: Some(0.0),
+            holdout_leverage: Some(-1.0),
+            later_regime_leverage: BTreeMap::new(),
+            ..row
+        };
+        assert_eq!(overfit.corpus_leverage, Some(2.5));
+        assert!(!overfit.has_positive_holdout_leverage());
+        assert!(overfit.positive_groups().is_empty());
     }
 }

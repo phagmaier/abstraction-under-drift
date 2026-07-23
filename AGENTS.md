@@ -10,10 +10,12 @@ for being too slow. It is **gone** — deleted in `d9281e2`, not archived under
 values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
-> **Status:** everything through Phase 6.3 is done and green (`cargo test`,
-> 327 tests). The Stage 3 core run is complete and validated; see
-> `docs/core_run_report.md`, and `docs/required_outputs.md` for the §18
-> figures and tables it produced. Every `src/` module exists.
+> **Status:** everything through Phase 6.5 is done and green (`cargo test`,
+> 327 tests), except 6.4's leave-one-out sample, which is an undeclared
+> decision rather than an unwritten function. The Stage 3 core run is complete
+> and validated; see `docs/core_run_report.md`, and `docs/required_outputs.md`
+> for the §18 figures and the §12.7/§12.8 results. Every `src/` module exists.
+> **Phase 6.6 — writing the core result — is the next milestone.**
 >
 > The exact base-complexity tables are frozen in `benchmarks/base_complexity/`.
 > Complexity bins were chosen at the §10.1 gate on 2026-07-20 and live in
@@ -280,10 +282,15 @@ failure → `MineError`.
   `LeverageMeasurements::check` refuses a cache from different pricing
   conditions rather than plotting incomparable numbers. Two successive redraws
   are byte-identical.
-- **Two parts of §12.7 are still unmeasured.** Mining-corpus leverage and
-  leave-one-out marginal leverage for a preregistered sample. The three held-out
-  groups (next block, same-regime cross-stream holdout, later regimes) are
-  measured. `docs/required_outputs.md` says which is which.
+- **One part of §12.7 is unmeasured: leave-one-out marginal leverage.** Its
+  sample was never declared, and declaring one now — with ρ = −0.300 already
+  known — would be post-hoc; if it is ever run it has to be labelled
+  exploratory. All four leverage groups §12.7 lists *are* measured.
+- **Corpus leverage is in-sample and is fenced off.** `ConceptLeverage::
+  corpus_leverage` is reported beside the forward measures but is excluded from
+  `positive_groups()` and from §12.8's condition 3, because a concept gaining on
+  the tasks it was mined from is compression, not transfer. Counting it would
+  validate memorization — and 164 of 493 promotions have exactly that shape.
 - **Meta-cost pricing time is shared, deliberately.** `MetaCost::pricing_seconds`
   is charged to whichever condition first enumerated a vocabulary, so a policy
   that selected a library an earlier policy had already priced looks free.

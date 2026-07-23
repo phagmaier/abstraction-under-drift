@@ -160,11 +160,25 @@ A secondary same-regime holdout measure, drawn from streams the lineage never
 saw, agrees in sign and magnitude (ρ = −0.254, [−0.323, −0.182]), so this is not
 an artifact of the next-block window.
 
-The mechanism is visible in the scatter: the high-utility tail is almost
-entirely S/T/MIX concepts sitting at zero forward leverage, while the concepts
-that measurably help are low-utility P and P′ concepts. Median next-block
-leverage by regime at creation is 2.168 (P), 0.000 (S), 0.000 (T), 0.942 (P′),
-0.000 (MIX).
+The mechanism is visible once §12.7's in-sample group is measured beside the
+held-out ones. Median charged log gain by regime at creation:
+
+| Regime at creation | Promotions | Mining corpus (in-sample) | Next block (held out) |
+|---|---:|---:|---:|
+| P | 192 | 2.711 | 2.168 |
+| S | 123 | 2.023 | **0.000** |
+| T | 71 | 1.149 | **0.000** |
+| P′ | 71 | 0.960 | 0.942 |
+| MIX | 36 | 0.792 | **0.000** |
+
+The miner is not failing to compress. It compresses S, T and MIX corpora
+successfully and buys nothing forward — the entire in-sample gain vanishes, and
+164 of the 493 promotions show that shape outright (corpus leverage above 0.5
+with next-block leverage at or below zero). The concepts that do transfer are
+the low-utility parity ones.
+
+Corpus leverage is excluded from §12.8's held-out condition by construction: a
+concept mined from those tasks gaining on them is compression, not transfer.
 
 This makes contrast 2's reversal and the T collapse in §2 read as one finding
 rather than three: the miner's compression objective and the search's forward
