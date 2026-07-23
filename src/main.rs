@@ -5,6 +5,7 @@
 //! conventions.  It deliberately remains hand-rolled: every subcommand owns
 //! its small option parser, so the crate needs no command-line dependency.
 
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use std::path::{Path, PathBuf};
@@ -14,7 +15,9 @@ use aud::leverage::{render_report, run_stage_one};
 use aud::mincost::{
     self, ARTIFACT_FILENAME, CliOptions, DEFAULT_ARTIFACT_DIRECTORY, load_base_complexity_artifact,
 };
+use aud::policies::reservoir_seed;
 use aud::pool::{PoolConfig, SELECTED_COMPLEXITY_BINS, TaskPool};
+use aud::rng::{Stream, stream_seed};
 use aud::runner::{ExperimentPlan, RunArtifacts, run_experiment, write_run_artifacts};
 use aud::schemas::{ExperimentConfig, RunRecord, dependency_versions, git_commit_hash};
 use aud::taskgen::ComplexityBins;
@@ -445,7 +448,7 @@ fn run_experiment_cli(arguments: &[String]) -> ExitCode {
         config.config_hash(),
         manifest.manifest_hash(),
         dependency_versions(),
-        vec![config.random_seed],
+        run_seed_manifest(&config, &manifest, stream_limit),
     ) {
         Ok(run) => run,
         Err(error) => {
@@ -470,6 +473,39 @@ fn run_experiment_cli(arguments: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Every RNG seed that can affect a run or its preregistered analysis (§13.4).
+///
+/// Benchmark construction seeds come from the immutable manifest. The
+/// experiment master drives REPLAY-C's per-stream reservoirs and the analysis
+/// bootstrap; the miner and enumerator are deterministic and have no seed.
+fn run_seed_manifest(
+    config: &ExperimentConfig,
+    manifest: &aud::benchmark::BenchmarkManifest,
+    stream_limit: Option<usize>,
+) -> BTreeMap<String, u64> {
+    let mut seeds = manifest.seed_manifest();
+    seeds.insert("experiment/master".to_owned(), config.random_seed);
+    seeds.insert(
+        "experiment/reservoir".to_owned(),
+        stream_seed(config.random_seed, Stream::Reservoir.name()),
+    );
+    seeds.insert(
+        "experiment/bootstrap".to_owned(),
+        stream_seed(config.random_seed, Stream::Bootstrap.name()),
+    );
+
+    let count = stream_limit
+        .unwrap_or(manifest.streams.len())
+        .min(manifest.streams.len());
+    for stream in &manifest.streams[..count] {
+        seeds.insert(
+            format!("experiment/reservoir/{}", stream.stream_id),
+            reservoir_seed(config.random_seed, stream.stream_id),
+        );
+    }
+    seeds
 }
 
 fn print_usage() {
@@ -516,5 +552,37 @@ mod tests {
             dispatch(vec!["mincost".to_owned(), "--help".to_owned()]),
             ExitCode::SUCCESS
         );
+    }
+
+    #[test]
+    fn run_seed_manifest_names_every_run_seed() {
+        let config = ExperimentConfig::from_json(
+            &std::fs::read_to_string("configs/core.json").expect("core config"),
+        )
+        .expect("valid core config");
+        let manifest =
+            load_benchmark_manifest(Path::new("benchmarks/manifest/benchmark_manifest.json"))
+                .expect("frozen manifest");
+
+        let seeds = run_seed_manifest(&config, &manifest, Some(1));
+        assert_eq!(seeds["benchmark/master"], manifest.master_seed);
+        assert_eq!(seeds["experiment/master"], config.random_seed);
+        assert_eq!(
+            seeds["experiment/bootstrap"],
+            stream_seed(config.random_seed, Stream::Bootstrap.name())
+        );
+        assert_eq!(
+            seeds["experiment/reservoir/0"],
+            reservoir_seed(config.random_seed, 0)
+        );
+        assert!(!seeds.contains_key("experiment/reservoir/1"));
+
+        for task in manifest.streams.iter().flat_map(|stream| &stream.tasks) {
+            assert!(
+                seeds.values().any(|seed| *seed == task.generator_seed),
+                "missing generator seed {:016x}",
+                task.generator_seed
+            );
+        }
     }
 }

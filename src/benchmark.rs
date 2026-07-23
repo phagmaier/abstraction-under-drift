@@ -245,6 +245,61 @@ impl BenchmarkManifest {
         self.tasks_per_stream() / self.config.checkpoint_size
     }
 
+    /// Every seed used to construct this frozen benchmark, keyed by the exact
+    /// RNG purpose string that produced it.
+    ///
+    /// The public manifest already stores the master seed and repeats pool and
+    /// RANDOM generator seeds on task rows. This expanded map is copied into a
+    /// run record so §13.4 can be audited without reverse-engineering the
+    /// benchmark generator's purpose names.
+    pub fn seed_manifest(&self) -> BTreeMap<String, u64> {
+        let mut seeds = BTreeMap::from([("benchmark/master".to_owned(), self.master_seed)]);
+
+        for regime in Regime::ALL {
+            let purpose = format!("benchmark_generation/pool/{}", regime.label());
+            seeds.insert(purpose.clone(), stream_seed(self.master_seed, &purpose));
+        }
+
+        for stream in &self.streams {
+            for regime in Regime::ALL {
+                let costs: BTreeSet<u32> = stream
+                    .tasks
+                    .iter()
+                    .filter(|task| task.regime == regime)
+                    .map(|task| task.base_mincost)
+                    .collect();
+                for cost in costs {
+                    let purpose = format!(
+                        "task_sampling/{}/{}/cost/{cost}",
+                        stream.stream_id,
+                        regime.label()
+                    );
+                    seeds.insert(purpose.clone(), stream_seed(self.master_seed, &purpose));
+                }
+                let purpose = format!(
+                    "task_sampling/{}/{}/order",
+                    stream.stream_id,
+                    regime.label()
+                );
+                seeds.insert(purpose.clone(), stream_seed(self.master_seed, &purpose));
+            }
+        }
+
+        for control in &self.random_controls {
+            let root = format!("random_control/{}", control.stream_id);
+            seeds.insert(root.clone(), stream_seed(self.master_seed, &root));
+            let costs: BTreeSet<u32> = control.tasks.iter().map(|task| task.base_mincost).collect();
+            for cost in costs {
+                let purpose = format!("random_control/{}/cost/{cost}", control.stream_id);
+                seeds.insert(purpose.clone(), stream_seed(self.master_seed, &purpose));
+            }
+            let purpose = format!("random_control/{}/order", control.stream_id);
+            seeds.insert(purpose.clone(), stream_seed(self.master_seed, &purpose));
+        }
+
+        seeds
+    }
+
     /// Canonical, hashable public content.  It intentionally excludes audit text.
     pub fn content(&self) -> ConfigValue {
         ConfigValue::map([

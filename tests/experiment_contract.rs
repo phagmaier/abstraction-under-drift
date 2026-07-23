@@ -297,7 +297,7 @@ fn realization_metadata_is_excluded_from_the_pricing_hash() {
 fn frozen_version_strings() {
     assert_eq!(DSL_VERSION, "0.1.0");
     assert_eq!(ENUMERATION_ORDER_VERSION, "1.0.0");
-    assert_eq!(SCHEMA_VERSION, "1.0.0");
+    assert_eq!(SCHEMA_VERSION, "1.1.0");
 }
 
 #[test]

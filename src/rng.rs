@@ -19,9 +19,10 @@
 //! ```
 //!
 //! with `purpose_hash` the FNV-1a 64 hash of the purpose name.  FNV-1a is used
-//! rather than `sha2` because this value is a mixing input, not an identity: it
-//! never appears in an artifact and never needs to be collision-resistant.  It
-//! is nonetheless **frozen** — changing the hash changes every stream seed and
+//! rather than `sha2` because this value is a mixing input, not an identity: the
+//! resulting seed is persisted in the run's purpose-keyed seed manifest, but
+//! the hash itself never serves as an artifact identity and need not be
+//! collision-resistant. It is nonetheless **frozen** — changing the hash changes every stream seed and
 //! therefore every benchmark generated from a given master seed.
 //!
 //! Note that the "miner nondeterminism" seed listed in early drafts of §13.4

@@ -51,7 +51,7 @@ pub const ENUMERATION_ORDER_VERSION: &str = "1.0.0";
 ///
 /// Bump the major version on breaking changes, minor on additive changes, patch
 /// on clarifications that do not affect machine-readability.
-pub const SCHEMA_VERSION: &str = "1.0.0";
+pub const SCHEMA_VERSION: &str = "1.1.0";
 
 // ---------------------------------------------------------------------------
 // 1.4  Repository provenance
@@ -588,7 +588,11 @@ pub struct RunRecord {
     pub configuration_hash: String,
     pub benchmark_manifest_hash: String,
     pub dependency_versions: BTreeMap<String, String>,
-    pub random_seeds: Vec<u64>,
+    /// Every master and derived RNG seed used by benchmark construction, the
+    /// continual policies, or the preregistered analysis. Keys are stable
+    /// purpose names; values serialize as 16-digit hexadecimal strings so the
+    /// full `u64` range survives JSON without signed-integer overflow.
+    pub random_seeds: BTreeMap<String, u64>,
 
     // Derived / convenience fields -----------------------------------------
     pub dsl_version: String,
@@ -607,7 +611,7 @@ impl RunRecord {
         configuration_hash: impl Into<String>,
         benchmark_manifest_hash: impl Into<String>,
         dependency_versions: BTreeMap<String, String>,
-        random_seeds: Vec<u64>,
+        random_seeds: BTreeMap<String, u64>,
     ) -> Result<Self, SchemaError> {
         Self::at(
             run_id,
@@ -629,7 +633,7 @@ impl RunRecord {
         configuration_hash: impl Into<String>,
         benchmark_manifest_hash: impl Into<String>,
         dependency_versions: BTreeMap<String, String>,
-        random_seeds: Vec<u64>,
+        random_seeds: BTreeMap<String, u64>,
     ) -> Result<Self, SchemaError> {
         let code_commit = code_commit.into();
         if code_commit.is_empty() {
@@ -680,12 +684,9 @@ impl RunRecord {
             ),
             (
                 "random_seeds",
-                ConfigValue::List(
-                    self.random_seeds
-                        .iter()
-                        .map(|&s| ConfigValue::Int(s as i64))
-                        .collect(),
-                ),
+                ConfigValue::map(self.random_seeds.iter().map(|(purpose, seed)| {
+                    (purpose.as_str(), ConfigValue::str(format!("{seed:016x}")))
+                })),
             ),
             ("dsl_version", ConfigValue::str(&self.dsl_version)),
             (
@@ -1356,25 +1357,35 @@ mod tests {
     #[test]
     fn run_record_rejects_bad_provenance() {
         let deps = dependency_versions();
+        let seeds = BTreeMap::from([("experiment/master".to_owned(), 1)]);
         assert!(matches!(
-            RunRecord::new("r", "", ZEROS, ZEROS, deps.clone(), vec![1]),
+            RunRecord::new("r", "", ZEROS, ZEROS, deps.clone(), seeds.clone()),
             Err(SchemaError::EmptyCodeCommit)
         ));
         assert!(matches!(
-            RunRecord::new("r", "abc", "short", ZEROS, deps.clone(), vec![1]),
+            RunRecord::new("r", "abc", "short", ZEROS, deps.clone(), seeds.clone()),
             Err(SchemaError::InvalidHash { .. })
         ));
         // Uppercase hex is rejected: the canonical digest form is lowercase.
         let upper = ZEROS.replace('0', "A");
         assert!(matches!(
-            RunRecord::new("r", "abc", &upper, ZEROS, deps.clone(), vec![1]),
+            RunRecord::new("r", "abc", &upper, ZEROS, deps.clone(), seeds.clone()),
             Err(SchemaError::InvalidHash { .. })
         ));
         assert!(matches!(
-            RunRecord::new("r", "abc", ZEROS, ZEROS, deps.clone(), vec![]),
+            RunRecord::new("r", "abc", ZEROS, ZEROS, deps.clone(), BTreeMap::new()),
             Err(SchemaError::EmptyRandomSeeds)
         ));
-        let ok = RunRecord::new("r", "abc", ZEROS, ZEROS, deps, vec![1, 2]).unwrap();
+        let seeds = BTreeMap::from([
+            ("experiment/bootstrap".to_owned(), u64::MAX),
+            ("experiment/master".to_owned(), 1),
+        ]);
+        let ok = RunRecord::new("r", "abc", ZEROS, ZEROS, deps, seeds.clone()).unwrap();
+        assert_eq!(ok.random_seeds, seeds);
+        assert!(
+            canonical_compact_json(&ok.to_config_value())
+                .contains("\"experiment/bootstrap\":\"ffffffffffffffff\"")
+        );
         assert_eq!(ok.dsl_version, DSL_VERSION);
         assert_eq!(ok.enumeration_order_version, ENUMERATION_ORDER_VERSION);
         assert_eq!(ok.schema_version, SCHEMA_VERSION);
@@ -1742,14 +1753,10 @@ mod tests {
         assert!(core.num_streams >= 12, "the core run needs >= 12 streams");
         assert_eq!(core.cost_model_lambda, 0.0);
 
-        // `N` was 8 in the spec. The pilot found that under `N=8` with
-        // `min_expanded_operator_nodes=2` every learned policy loses to FLAT,
-        // because greedy MDL ranks 2-node abstractions first and each active
-        // operator widens the enumerator's branching factor
-        // (`docs/pilot_report.md`). These two values are PROVISIONAL until
-        // checklist 6.1 freezes them in the preregistration. This assertion is
-        // here so that changing them is a deliberate edit rather than a drift.
-        assert_eq!(core.library_bound, 3);
+        // Checklist 6.1 freezes the spec's primary `N=8`. The pilot-motivated
+        // size filter remains at 4 operator nodes and is frozen with it in the
+        // preregistration. These assertions make later changes deliberate.
+        assert_eq!(core.library_bound, 8);
         assert_eq!(core.candidate_filter.min_expanded_operator_nodes, 4);
     }
 

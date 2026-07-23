@@ -1,6 +1,6 @@
 {
   "name": "core",
-  "description": "The preregistered core experiment: the full 500-task curriculum across twelve independent streams and all seven library-maintenance conditions. This run produces the main results. budget=372542 is the frozen Stage 1 value from docs/manual_leverage_gate.md, not a recalibration. library_bound=3 and min_expanded_operator_nodes=4 are the pilot's recommendation (docs/pilot_report.md); they are PROVISIONAL until checklist 6.1 freezes them in docs/preregistration.md, and must not be revisited after core results are seen.",
+  "description": "The preregistered Stage 3 core experiment: 12 independent 500-task P/S/T/P'/MIX streams and all seven conditions. Checklist 6.1 freezes B=372542, N=8, K=25, W=100, R=50, M=1, lambda=0, min_expanded_operator_nodes=4, and overmine_factor=1 before this run. The N=8 primary bound follows the explicit Stage 3 contract; the size filter retains the pilot's documented protection against trivial search-polluting macros. The source preregistration commit is recorded in docs/preregistration.md and must not be revisited after core results are seen.",
   "random_seed": 42,
   "num_tasks": 500,
   "num_inputs": 4,
@@ -22,7 +22,7 @@
   },
   "budget": 372542,
   "checkpoint_size": 25,
-  "library_bound": 3,
+  "library_bound": 8,
   "window": 100,
   "replay_reservoir": 50,
   "append_per_checkpoint": 1,

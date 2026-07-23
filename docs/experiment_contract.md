@@ -22,7 +22,7 @@ Frozen version strings (`schemas.rs`):
 |---|---|---|
 | `DSL_VERSION` | `0.1.0` | the base language or cost model changes |
 | `ENUMERATION_ORDER_VERSION` | `1.0.0` | anything in "Reference enumeration order" changes |
-| `SCHEMA_VERSION` | `1.0.0` | a persisted artifact's field layout changes |
+| `SCHEMA_VERSION` | `1.1.0` | a persisted artifact's field layout changes |
 
 ## Truth-table convention (Stage 0B — FROZEN)
 
@@ -229,6 +229,15 @@ unbiased. Renaming a purpose changes its stream; adding one does not disturb the
 others.
 
 There is no miner seed: `mine.rs` is deterministic by construction.
+
+Run schema `1.1.0` replaces the old anonymous seed list with a purpose-keyed
+map. Each value is a 16-digit lowercase hexadecimal `u64`. The run record
+contains the benchmark master and every concrete benchmark-generation,
+task-sampling, and RANDOM-control substream; the experiment master; the
+reservoir root and every per-stream reservoir seed; and the analysis-bootstrap
+seed. The copied benchmark manifest also retains every task's generator seed.
+This is intentionally redundant: a replay can audit exact values without
+having to infer purpose strings from generator internals.
 
 ## Changed in the port
 

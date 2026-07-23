@@ -1746,7 +1746,7 @@ mod tests {
             experiment.config_hash(),
             &manifest_hash,
             dependency_versions(),
-            vec![42],
+            BTreeMap::from([("experiment/master".to_owned(), 42)]),
         )
         .unwrap();
         let manifest = ConfigValue::map([("tasks", ConfigValue::List(Vec::new()))]);
