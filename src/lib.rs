@@ -17,4 +17,5 @@ pub mod rng;
 pub mod runner;
 pub mod schemas;
 pub mod semantics;
+pub mod stats;
 pub mod taskgen;

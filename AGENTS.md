@@ -10,9 +10,9 @@ for being too slow. It is **gone** — deleted in `d9281e2`, not archived under
 values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
-> **Status:** everything through Phase 5.1 is done and green (`cargo test`,
-> 272 tests). Per-module state is in the Layout table below; `stats.rs`
-> (Phase 5.2, §13) is the only module not yet written.
+> **Status:** everything through Phase 5.2 is done and green (`cargo test`,
+> 304 tests). Per-module state is in the Layout table below; `stats.rs`
+> (Phase 5.2, §13) is now written — every `src/` module exists.
 >
 > The exact base-complexity tables are frozen in `benchmarks/base_complexity/`.
 > Complexity bins were chosen at the §10.1 gate on 2026-07-20 and live in
@@ -36,7 +36,7 @@ not a live comparison.
 ## Get running
 
 ```bash
-cargo test              # 272 tests: 238 unit + 5 cli + 1 artifact + 15 contract + 7 mining + 6 parity
+cargo test              # 304 tests: 270 unit + 5 cli + 1 artifact + 15 contract + 7 mining + 6 parity
 cargo test --release    # the full-universe enumeration tests are much faster here
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
@@ -144,9 +144,11 @@ src/
   metrics.rs      DONE ✅  §12 metrics over finished runs: charged cost, solve
                            rate, transfer gain, regret, adaptation, library
                            dynamics, meta-cost
+  stats.rs        DONE ✅  §13 statistical design: stream-level percentile
+                           bootstrap, hierarchical regime×bin bootstrap, paired
+                           contrasts, McNemar summaries, Spearman (§12.7), Holm
   main.rs         PART ⬜  `aud <subcommand>` dispatcher; only `mincost` is wired,
                            the rest are reserved names that exit non-zero
-  (missing)       TODO ⬜  stats (§13)
 
 tests/
   python_parity.rs            frozen expected values captured from the Python reference

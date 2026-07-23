@@ -342,19 +342,31 @@ every learned policy), library size predicts damage monotonically, and stream 7
 mined nothing at all for three policies across 20 checkpoints. Read that report
 before Phase 6.
 
-### 5.2 ☐ `src/stats.rs`
+### 5.2 ✅ `src/stats.rs`
 
-- [ ] **The stream is the unit of replication.** Aggregate per stream first.
-      Never treat 6,000 tasks as 6,000 independent samples.
-- [ ] Percentile bootstrap over streams resampled with replacement (seeded via
-      the `bootstrap` RNG stream).
-- [ ] Hierarchical bootstrap for regime×bin plots: resample streams, retain each
-      resampled stream's complete task sequence.
-- [ ] Paired solve-rate differences / McNemar-style summaries; stream-level
-      intervals stay primary.
-- [ ] Spearman rank correlation for §12.7.
-- [ ] Holm correction if formal tests are reported across the primary contrasts —
+- [x] **The stream is the unit of replication.** Aggregate per stream first.
+      Never treat 6,000 tasks as 6,000 independent samples. `PairedDifference`
+      makes the one-scalar-per-stream reduction explicit; every estimator
+      resamples streams, never tasks.
+- [x] Percentile bootstrap over streams resampled with replacement (seeded via
+      the `bootstrap` RNG stream). `bootstrap_rng`, `bootstrap_statistic`,
+      `bootstrap_mean`/`bootstrap_median`, `paired_difference_ci`, and the five
+      §13.2 contrast builders (`cumulative_charged_cost_contrast`,
+      `regime_charged_cost_contrast`, `initial_shift_cost_contrast`,
+      `solve_rate_difference_ci`, `best_learned_policy_by_cost`).
+- [x] Hierarchical bootstrap for regime×bin plots: resample streams, retain each
+      resampled stream's complete task sequence. `hierarchical_ci` +
+      `solve_rate_bands` / `charged_cost_bands`.
+- [x] Paired solve-rate differences / McNemar-style summaries; stream-level
+      intervals stay primary. `solve_rate_difference_ci` is primary;
+      `mcnemar_summary` is the pooled descriptive secondary.
+- [x] Spearman rank correlation for §12.7. `spearman` (average-rank tie
+      handling) + `spearman_stream_bootstrap` (grouped by stream, §27.5).
+      `LeverageObservation` is the typed input; the forward-leverage measurement
+      itself is Stage 5 wiring.
+- [x] Holm correction if formal tests are reported across the primary contrasts —
       but effect sizes and intervals lead the write-up, not p-values.
+      `holm_correction`, kept explicitly secondary in the docstrings.
 
 ---
 

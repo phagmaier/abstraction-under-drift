@@ -756,6 +756,39 @@ pub enum MetricsError {
     },
 }
 
+/// A statistical estimate cannot be computed from the sample it was handed.
+///
+/// Like [`MetricsError`], every variant is a *refusal to invent a number*: a
+/// bootstrap over an empty sample, a confidence level that is not a probability,
+/// or a p-value outside `[0, 1]` would each produce a figure with no defensible
+/// meaning.  [`MetricsError`] flows through here transparently because the
+/// experiment-facing estimators in `stats` read their samples out of a
+/// [`crate::metrics::RunIndex`], and a mispaired run must fail the analysis, not
+/// be silently summarized.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum StatsError {
+    #[error("cannot compute a statistic over an empty sample")]
+    EmptySample,
+
+    #[error("cannot run a hierarchical bootstrap over zero streams")]
+    NoStreams,
+
+    #[error("bootstrap draws must be at least 1")]
+    ZeroBootstrapDraws,
+
+    #[error("confidence level {level} is not a probability in the open interval 0..1")]
+    InvalidConfidenceLevel { level: f64 },
+
+    #[error("significance level {alpha} is not a probability in the open interval 0..1")]
+    InvalidAlpha { alpha: f64 },
+
+    #[error("p-value {value} is outside the valid range 0..=1")]
+    InvalidPValue { value: f64 },
+
+    #[error(transparent)]
+    Metrics(#[from] MetricsError),
+}
+
 /// A serialized program string could not be parsed back into an AST.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {
