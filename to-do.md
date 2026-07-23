@@ -522,18 +522,50 @@ reversed (contrast 2, replay in P′; contrast 5, ρ = −0.300), one null (3-S)
 
 ---
 
-## Phase 7 — Robustness (§16 Stage 4)
+## Phase 7 ◐ Robustness (§16 Stage 4)
 
 One factor at a time around the frozen primary config. **No Cartesian product.**
 
-- [ ] `N=16`
-- [ ] Macro weight sensitivity λ ∈ {0.25, 0.5, 1.0} (§5.2). `Operator::weight`
-      and `abstraction_weight` already support this.
+**Ten arms declared in `docs/robustness_plan.md` before running; seven valid.
+Results in `docs/robustness_report.md`.** Zero failures and zero mining
+blackouts in every arm. The `T` collapse is robust in 35 of 35 learned
+policy × arm cells; contrast 2 is **not** robust.
+
+- [x] `N=16` — run `stage4-n16`. `HISTORY-C` becomes the best learned policy
+      (58.33% → 60.28%); core conclusions survive. **Caveat recorded before the
+      arm was read:** `AppendC` uses `library_bound` as the *miner iteration
+      count*, not as a bound, so the arm asks two questions at once.
+- [ ] Macro weight sensitivity λ ∈ {0.25, 0.5, 1.0} (§5.2). **BLOCKED — λ is not
+      wired into the search machine.** `ast::abstraction_weight` implements the
+      §5.2 formula and is unit-tested, but nothing calls it ("Not activated in
+      the initial core run"); every library is built through `learned_operator`,
+      which hardcodes `weight = 1`. `cost_model_lambda` is validated and hashed,
+      then ignored. All three arms came out byte-identical to core in all seven
+      conditions — verified not to be an invocation error (distinct config
+      hashes, correct λ in each saved `config.json`). Wiring it touches six
+      `SearchLibrary` construction sites and changes the miner's objective as
+      well as search cost, so it is a real decision, not a mechanical step.
+      λ = 0 reduces to the current constant, so the core run is a ready-made
+      regression test for any implementation.
 - [ ] Alternative regime orders (reported separately, never merged into the main
-      estimate)
-- [ ] `K ∈ {10, 50}`
-- [ ] Alternate window/replay sizes
-- [ ] Optional five-input replication of the headline contrast only
+      estimate). **BLOCKED on a human decision.** `Regime::ALL` is a hardcoded
+      `const` array; this needs a code change *and* a new frozen manifest, and
+      `aud manifest` will not freeze one without a recorded human inspection
+      (`--inspected-by WHO`). §30.3 also asks the orders be preregistered.
+- [x] `K ∈ {10, 50}` — runs `stage4-k10`, `stage4-k50`. **`K=10` is the best arm
+      in Stage 4** (63.85% solve, −20,687,868 vs FLAT, +6.85 pp) at ~3× the
+      selection meta-cost. `K=50` is the only arm that breaks findings: ρ goes
+      null (+0.011) and contrast 3-S reverses significantly (−474,413).
+- [x] Alternate window/replay sizes — runs `stage4-w50`, `stage4-w200`,
+      `stage4-r25`, `stage4-r100`. W and R values declared in the plan before
+      running (one halving, one doubling each). `W=50` nearly matches `K=10`;
+      **`R=100` makes `REPLAY-C` the best learned policy and collapses contrast
+      2's penalty to +289,723, interval including zero.**
+- [ ] Optional five-input replication of the headline contrast only. **NOT
+      FEASIBLE as a config sweep** — the domain is `u16`/4-input throughout
+      (`semantics.rs`, the committed base-complexity artifact).
+      `ExperimentConfig` validates `num_inputs` in `1..=5` but nothing
+      downstream honours a value other than 4. This is a domain port.
 
 ---
 

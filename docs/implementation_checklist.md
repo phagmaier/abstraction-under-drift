@@ -2636,33 +2636,65 @@ Explicitly discuss when:
 
 Run one design change at a time. Do not run an uncontrolled Cartesian product.
 
-## 30.1 Library bound `N = 16`
+## 30.1 Library bound `N = 16` ☑
 
-- [ ] Keep all other core settings fixed.
-- [ ] Rerun headline comparisons.
-- [ ] Compare transfer and pollution.
-- [ ] Compare pricing and mining meta-cost.
-- [ ] Determine whether conclusions depend on an eight-concept bound.
+Run `stage4-n16`. See `docs/robustness_report.md` §6.
+
+- [x] Keep all other core settings fixed. Generated from `core.json` with exactly
+      one field changed, checked mechanically.
+- [x] Rerun headline comparisons. All four task contrasts keep their sign and
+      significance; contrast 5 attenuates to -0.185 and still excludes zero.
+- [x] Compare transfer and pollution. `HISTORY-C` gains most (58.33% -> 60.28%,
+      mean active 4.16 -> 6.60) and becomes the arm's best learned policy, so
+      `N = 8` was mildly constraining rather than generous.
+- [x] Compare pricing and mining meta-cost. `HISTORY-C` selection 51.8 s -> 74.7 s
+      and 70 -> 115 libraries priced; `APPEND-C` 64.4 s -> 82.0 s.
+- [x] Determine whether conclusions depend on an eight-concept bound. They do not;
+      the *ranking* among learned policies does.
+- [x] **Recorded before the arm was read:** `N` is not purely a bound.
+      `policies::AppendC` uses `library_bound` as the miner iteration count while
+      its active set stays unbounded, so the arm asks two questions at once.
 
 
-## 30.2 Macro cost sensitivity
+## 30.2 Macro cost sensitivity ☐ BLOCKED
+
+**Not runnable: `cost_model_lambda` is not wired into the search machine.**
+`ast::abstraction_weight` implements the spec formula and is unit-tested, but has
+no callers ("Not activated in the initial core run"); every `SearchLibrary` is
+built through `ast::learned_operator`, which hardcodes `weight = 1`. All three
+arms came out byte-identical to core in all seven conditions, verified not to be
+an invocation error. See `docs/robustness_report.md` §8.
 
 Run:
 
-- [ ] `λ = 0.25`
-- [ ] `λ = 0.5`
-- [ ] `λ = 1.0`
+- [ ] `lambda = 0.25`  (arm void: `runs/stage4-lambda025`)
+- [ ] `lambda = 0.5`   (arm void: `runs/stage4-lambda050`)
+- [ ] `lambda = 1.0`   (arm void: `runs/stage4-lambda100`)
 
 
 For each:
 
-- [ ] Recompute abstraction search weights.
-- [ ] Reprice relevant libraries.
+- [ ] Recompute abstraction search weights. **This is the missing step** — it
+      requires threading lambda to six `SearchLibrary` construction sites
+      (`policies.rs` x3, `mine.rs`, `leverage.rs`, `analysis.rs`).
+- [ ] Reprice relevant libraries. Note that because the miner scores candidates
+      with `language_cost`, changing operator weights changes *what is mined*,
+      not only what search costs.
 - [ ] Rerun headline comparisons.
-- [ ] Explain that `λ = 1` does not necessarily make macro representation identical to full tree expansion.
+- [ ] Explain that `lambda = 1` does not necessarily make macro representation
+      identical to full tree expansion.
+- [ ] Validation available for free: at `lambda = 0` the formula reduces to the
+      current constant weight, so the core run must reproduce exactly.
 
 
-## 30.3 Alternative regime orders
+## 30.3 Alternative regime orders ☐ BLOCKED
+
+**Needs a code change and a human decision.** `taskgen::Regime::ALL` is a
+hardcoded `const` array in curriculum order that `pool.rs` and `benchmark.rs`
+both iterate; changing it requires a new frozen benchmark manifest, and
+`aud manifest` will not freeze one without a recorded human inspection of the
+pool audit (`--inspected-by WHO --note TEXT`). That gate cannot be
+self-certified by an agent.
 
 - [ ] Preregister several alternative orders.
 - [ ] Preserve a returning regime.
@@ -2671,33 +2703,63 @@ For each:
 - [ ] Examine order sensitivity rather than averaging everything together.
 
 
-## 30.4 Checkpoint sensitivity
+## 30.4 Checkpoint sensitivity ☑
+
+Runs `stage4-k10`, `stage4-k50`. See `docs/robustness_report.md` §5 and §7.
 
 Run:
 
-- [ ] `K = 10`
-- [ ] `K = 50`
+- [x] `K = 10`
+- [x] `K = 50`
 
 
 Keep other parameters fixed.
 
-- [ ] Compare adaptation speed.
-- [ ] Compare mining frequency cost.
-- [ ] Compare library turnover.
-- [ ] Compare policy failure rates.
+- [x] Compare adaptation speed. `K = 10` is the best arm in Stage 4: `WINDOW-C`
+      63.85% solve, -20,687,868 vs FLAT, +6.85 pp. The frozen `K = 25` is too
+      slow to adapt.
+- [x] Compare mining frequency cost. `K = 10` roughly triples selection time
+      (`APPEND-C` 150.8 s vs 64.4 s); `K = 50` more than halves it
+      (`WINDOW-C` 9.7 s vs 22.9 s) and still beats core on cost.
+- [x] Compare library turnover. `K = 10` churns hardest (`WINDOW-C` 58 deaths /
+      30 reappearances vs core 36 / 7); `K = 50` has the highest Jaccard
+      turnover per checkpoint (0.271) with the fewest checkpoints.
+- [x] Compare policy failure rates. Zero failures in both arms, as everywhere in
+      Stage 4.
+- [x] **`K = 50` is the one arm that breaks findings:** contrast 5 goes null
+      (rho = +0.011) and contrast 3-S reverses significantly (-474,413).
 
 
-## 30.5 Window and replay sensitivity
+## 30.5 Window and replay sensitivity ☑
+
+Runs `stage4-w50`, `stage4-w200`, `stage4-r25`, `stage4-r100`. Values declared in
+`docs/robustness_plan.md` before running: one halving and one doubling of each
+core value, since preregistration §13 says only "alternate W/R sizes".
 
 Change one at a time:
 
-- [ ] window size;
-- [ ] replay reservoir size.
-- [ ] Keep total corpus interpretation clear.
-- [ ] Compare stability and plasticity.
+- [x] window size — `W = 50` nearly matches the best arm (63.35% solve,
+      -19,061,157 vs FLAT); `W = 200` is indistinguishable from core.
+- [x] replay reservoir size — `R = 25` and `R = 100`. **`R = 100` makes
+      `REPLAY-C` the prespecified best learned policy** and collapses contrast 2
+      to +289,723 with the interval including zero.
+- [x] Keep total corpus interpretation clear. Only `WINDOW-C`/`REPLAY-C` read
+      `W`, and only `REPLAY-C` reads `R`; the untouched conditions reproduced the
+      core run task-for-task in all four arms, which is the control.
+- [x] Compare stability and plasticity. Plasticity dominates: shorter window and
+      more frequent rebuilds both help, and the replay penalty shrinks
+      monotonically as `R` grows toward `W`. **Contrast 2 is not robust.**
 
 
-## 30.6 Optional five-input headline replication
+## 30.6 Optional five-input headline replication ☐ NOT FEASIBLE AS A SWEEP
+
+Confirmed during Stage 4: the domain is `u16` end to end. `semantics.rs` defines
+the universe as the 65,536 four-input functions and the frozen truth-table
+convention packs exactly 16 assignment bits; the committed base-complexity
+artifact enumerates that universe. `ExperimentConfig` validates `num_inputs` in
+`1..=5`, but nothing downstream honours a value other than 4, so a five-input
+config would run the four-input experiment under a misleading config hash. This
+is a domain port plus a new exact-complexity artifact, not a robustness arm.
 
 Only after core and higher-priority robustness work:
 
@@ -2919,7 +2981,9 @@ Use this section as the high-level progress tracker.
     - [ ] library dynamics;
     - [ ] statistics.
 - [x] **16. Write core result** — `docs/core_result.md`
-- [ ] **17. Robustness**
+- [◐] **17. Robustness** — `docs/robustness_report.md`; §30.1/30.4/30.5 done,
+      §30.2 blocked on unwired lambda, §30.3 blocked on a human manifest gate,
+      §30.6 not feasible as a sweep
 - [ ] **18. Optional extensions**
 
 

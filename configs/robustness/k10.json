@@ -1,0 +1,32 @@
+{
+  "name": "stage4-k10",
+  "description": "Stage 4 robustness arm (spec \u00a730): checkpoint_size = 10, changed from the frozen core value 25. EVERY other field is identical to configs/core.json, including random_seed=42 so the task streams are the same streams the core run used and the arm is paired with it. \u00a730.4 checkpoint sensitivity, K=10. 50 checkpoints per stream instead of 20: more frequent mining on smaller corpora. Declared in docs/robustness_plan.md before the arm was run. This arm cannot replace the primary result (preregistration \u00a713).",
+  "random_seed": 42,
+  "num_tasks": 500,
+  "num_inputs": 4,
+  "num_streams": 12,
+  "policies": [
+    "FLAT",
+    "ORACLE",
+    "FROZEN-C",
+    "APPEND-C",
+    "HISTORY-C",
+    "WINDOW-C",
+    "REPLAY-C"
+  ],
+  "candidate_filter": {
+    "min_distinct_task_solutions": 3,
+    "min_distinct_below_root_solutions": 2,
+    "min_expanded_operator_nodes": 4,
+    "max_expanded_operator_nodes": 20
+  },
+  "budget": 372542,
+  "checkpoint_size": 10,
+  "library_bound": 8,
+  "window": 100,
+  "replay_reservoir": 50,
+  "append_per_checkpoint": 1,
+  "cost_model_lambda": 0.0,
+  "max_program_depth": 6,
+  "max_program_size": 15
+}

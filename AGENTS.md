@@ -24,8 +24,20 @@ not a live comparison.
 > learned policy is *worse* than FLAT in T while ORACLE gains 7.4M candidates
 > per stream there. That gap is the run's central negative finding — the domain
 > holds the leverage and the mining corpus does not hold the syntax.
-> **Phase 7 (Stage 4 robustness, `N=16` first) is the next milestone.** No
-> robustness arm may replace the primary result, and none has been run.
+> **Stage 4 robustness is partly done: `docs/robustness_report.md`.** Ten arms
+> declared in `docs/robustness_plan.md` before running; seven valid, zero
+> failures, zero blackouts. The T collapse is robust in 35 of 35 learned
+> policy × arm cells. **Contrast 2 is not robust** — at `R=100` the replay
+> penalty vanishes and `REPLAY-C` becomes the best learned policy. `K=10` and
+> `W=50` both beat the frozen core setting substantially, so the core was too
+> slow to adapt. `K=50` is the only arm that breaks a finding (ρ goes null).
+>
+> **Three Stage 4 items are not done and none is merely unrun.** §30.2 (λ) is
+> blocked because `cost_model_lambda` is **not wired into the search machine** —
+> `ast::abstraction_weight` has no callers, so all three λ arms came out
+> byte-identical to core. §30.3 (regime orders) needs a code change plus a new
+> manifest behind a human inspection gate. §30.6 (five inputs) is a domain port,
+> not a sweep. See the report's §8 and §9.
 >
 > The exact base-complexity tables are frozen in `benchmarks/base_complexity/`.
 > Complexity bins were chosen at the §10.1 gate on 2026-07-20 and live in
@@ -350,6 +362,8 @@ failure → `MineError`.
 | `docs/full_run_report.md` | The pilot-stage 12-stream `N=3` run: four of five learned policies beat FLAT, but T collapsed and stream 7 mined nothing. Not Stage 3. |
 | `docs/core_run_report.md` | The preregistered, validated Stage 3 `N=8` result and primary task-metric contrasts. This is the current core evidence. |
 | `docs/core_result.md` | **The core write-up (§19/§29).** All five preregistered contrast families including the two reversals and the null; the §19 interpretation table marked against the run; conclusions separated into primary / secondary / exploratory / implementation / speculative / non-claims. Written before any Stage 4 arm. |
+| `docs/robustness_plan.md` | The ten Stage 4 arms, declared before any was run: what moves, what is predicted to stay bit-identical as a control, and what is blocked. |
+| `docs/robustness_report.md` | **Stage 4 results.** What survives (the T collapse, contrasts 1/3-T/4), what does not (contrast 2), and why the λ arms are void. |
 | `docs/required_outputs.md` | The §18 figures and tables produced from that run, how to regenerate them, and primary contrast 5 (Spearman ρ = −0.300, interval excludes zero — the preregistered direction is reversed). |
 | `docs/stream7_blackout.md` | Diagnosis of the pilot §4 stream-7 blackout (§5.3): corpus size × greedy rank × the size filter. Confirmed and reproducible via `blackout_probe`. |
 | `README.md` | Project-level introduction — the question, the design, the policies. |
