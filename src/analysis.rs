@@ -38,7 +38,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::abstraction::{AbstractionLibrary, SearchLibrary};
-use crate::ast::{Abstraction, Library, expand, learned_operator, operator_truth_table, parse};
+use crate::ast::{
+    Abstraction, Library, expand, learned_operator_lambda, operator_truth_table, parse,
+};
 use crate::enumerator::CostModel;
 use crate::errors::AnalysisError;
 use crate::metrics::{ConceptLifecycle, LibraryDynamics, library_dynamics};
@@ -1038,7 +1040,7 @@ pub fn measure_concept_leverage(
     let mut priced: BTreeMap<String, PricedLibrary> = BTreeMap::new();
     for (position, (concept_id, abstraction)) in definitions.iter().enumerate() {
         progress(position + 1, total, concept_id);
-        let library = single_concept_library(abstraction)?;
+        let library = single_concept_library(abstraction, run.config.cost_model_lambda)?;
         priced.insert(
             concept_id.clone(),
             price_library(&library, run.config.budget, cost_model)?,
@@ -1196,10 +1198,13 @@ fn base_expanded_abstraction(
 }
 
 /// The base DSL plus exactly one learned operator.
-fn single_concept_library(abstraction: &Abstraction) -> Result<SearchLibrary, AnalysisError> {
+fn single_concept_library(
+    abstraction: &Abstraction,
+    lambda: f64,
+) -> Result<SearchLibrary, AnalysisError> {
     let mut definitions = AbstractionLibrary::new();
     definitions.insert(abstraction.concept_id.clone(), abstraction.clone());
-    let operator = learned_operator(abstraction, &definitions)?;
+    let operator = learned_operator_lambda(abstraction, &definitions, lambda)?;
     let mut operators = SearchLibrary::base().operators().to_vec();
     operators.push(operator);
     let library = SearchLibrary::new(operators).with_abstractions(definitions);

@@ -1,38 +1,55 @@
 # Stage 4 robustness report (§16 Stage 4 / §30)
 
-**Date:** 2026-07-23 · **Code:** `da5ccdb322922d6eaf2c5b1ba30d1d6bbc534ce0`
+**Date:** 2026-07-23 (macro-weight arms wired and rerun 2026-07-23) · **Code:**
+`da5ccdb…` for the seven N/K/W/R arms; the three λ arms at the λ-wiring commit
+(§8).
 
 **Base point:** `runs/stage3-core-12s` — the frozen Stage 3 core run.
 **Plan:** `docs/robustness_plan.md`, written before any arm was run.
 **Interpretation of the core result:** `docs/core_result.md`, written before Stage 4.
 
-Ten arms were declared and run. **Seven are valid, three are void**, and two of
-§30's six items could not be run at all. Nothing here replaces the primary
-result; where an arm reverses a core conclusion it is reported as a robustness
-finding beside `docs/core_result.md` §8.1, not as a correction to it.
+Ten arms were declared and run, and **all ten are now valid.** The three
+macro-weight arms (§30.2, λ ∈ {0.25, 0.5, 1.0}) were void in the first pass —
+λ was declared, hashed, and validated but never reached the search machine, so
+every λ run reproduced core byte-for-byte (the diagnosis is preserved in §8 and
+in `runs/stage4-lambda*-void-prewiring/`). λ is now wired as a single cost model
+— the greedy-MDL miner scores compression under `w_A(λ)` **and** every priced
+library carries λ-weighted operators — and the three arms are rerun. Two of §30's
+six items (alternative regime orders, five-input replication) still cannot be run
+at all (§9). Nothing here replaces the primary result; where an arm reverses a
+core conclusion it is reported as a robustness finding beside
+`docs/core_result.md` §8.1, not as a correction to it.
 
 Every arm: 12 streams × 7 conditions × 500 tasks, the frozen manifest, `seed =
 42`, **zero policy-update / pricing / resource-ceiling failures, and zero mining
-blackouts**.
+blackouts**. The λ = 0 case reproduces `stage3-core-12s` byte-for-byte (every
+scientific field of all 42,000 rows; only the `run_id` and `code_commit` stamps
+differ), which is the regression that certifies the wiring.
 
 ---
 
 ## 1. Headline: what survives and what does not
 
+Counts are over the ten valid arms. The λ arms change two verdicts: the `T`
+collapse — the project's firmest result — is the **one** contrast any Stage 4
+factor touches, and it is λ, not `N`/`K`/`W`/`R`, that touches it.
+
 | Preregistered contrast | Core | Valid arms agreeing | Verdict |
 |---|---|---|---|
-| **T collapse** (every learner worse than FLAT in `T`) | +3.9M…+7.3M | **7 / 7** | **Robust** |
-| 1. `HISTORY-C − APPEND-C` < 0 | −11,193,304 | **7 / 7** intervals exclude zero | **Robust** |
-| 3-T. `APPEND-C − FLAT` > 0 after `T` | +669,013 | **7 / 7** exclude zero | **Robust** |
-| 4. best learned beats `FLAT`, cost + solve | −15.7M, +3.53 pp | **7 / 7** exclude zero | **Robust** |
-| 5. Spearman ρ < 0 | −0.300 | **6 / 7** exclude zero | **Robust except K=50** |
-| 3-S. `APPEND-C − FLAT` after `S` | null | 6 / 7 null; **K=50 reverses** | **Fragile** |
-| 2. `REPLAY-C − WINDOW-C` > 0 in `P′` | +1,313,639 | only **3 / 7** exclude zero | **NOT robust** |
+| **T collapse** (every learner worse than FLAT in `T`) | +3.9M…+7.3M | 7 / 7 for `N`/`K`/`W`/`R`; **softens under λ, dissolves at λ=1** | **Robust to `N`/`K`/`W`/`R`; broken only by λ** |
+| 1. `HISTORY-C − APPEND-C` < 0 | −11,193,304 | **10 / 10** intervals exclude zero | **Robust** |
+| 3-T. `APPEND-C − FLAT` > 0 after `T` | +669,013 | **10 / 10** exclude zero (shrinks with λ) | **Robust** |
+| 4. best learned beats `FLAT`, cost + solve | −15.7M, +3.53 pp | **10 / 10** exclude zero (strengthens with λ) | **Robust** |
+| 5. Spearman ρ < 0 | −0.300 | **9 / 10** exclude zero | **Robust except K=50** |
+| 3-S. `APPEND-C − FLAT` after `S` | null | 7 / 10 null; **K=50 and λ=1 reverse** | **Fragile** |
+| 2. `REPLAY-C − WINDOW-C` > 0 in `P′` | +1,313,639 | only **3 / 10** exclude zero | **NOT robust** |
 
-The two conclusions the core result leaned on hardest — the `T` collapse and the
-compression/leverage decoupling — both survive. The reversal the core reported
-for replay does **not** survive: it is an artifact of the particular `W = 100`,
-`R = 50` pairing.
+The compression/leverage decoupling (ρ < 0) survives every arm but K=50. The
+replay reversal survives no arm — the three λ arms add three more nulls to
+contrast 2. And the `T` collapse, which no `N`/`K`/`W`/`R` value moved, softens
+monotonically as macros are priced less generously and is statistically gone by
+λ = 1 — but so is ORACLE's true-`MAJ` advantage, which is the tell that λ prices
+*all* macro leverage away rather than recovering the threshold regime (§3).
 
 ---
 
@@ -51,6 +68,17 @@ mean paired per-stream differences; negative favours the first-named policy.
 | W=200 | `WINDOW-C` | −11,193,304 | +125,951* | −102,852* | +669,013 | −15,563,068 | +3.05 pp | −0.362 |
 | R=25 | `WINDOW-C` | −11,193,304 | +855,837* | −102,852* | +669,013 | −15,650,538 | +3.53 pp | −0.286 |
 | R=100 | **`REPLAY-C`** | −11,193,304 | +289,723* | −102,852* | +669,013 | −16,204,579 | +3.02 pp | −0.318 |
+| λ=0.25 | **`HISTORY-C`** | −7,598,491 | +656,797* | −181,025* | +744,142 | −20,415,666 | +6.57 pp | −0.239 |
+| λ=0.5 | **`REPLAY-C`** | −10,693,951 | +116,860* | −261,955* | +529,392 | −24,320,460 | **+12.23 pp** | −0.371 |
+| λ=1.0 | `WINDOW-C` | −8,035,577 | −6,027* | **−221,036** | +251,806 | −21,557,496 | **+13.57 pp** | −0.322 |
+
+The λ arms move all seven contrasts because — unlike `N`/`K`/`W`/`R` — λ changes
+the cost model itself, so every learned and handcrafted operator is repriced.
+Four points stand out: contrast 4 (best beats `FLAT`) does not merely survive but
+**strengthens monotonically**, from +3.53 pp at core to +13.57 pp at λ=1;
+contrast 5 stays negative and significant throughout; contrast 2 is null in all
+three arms (three more nulls for an already non-robust contrast); and contrast
+3-S reverses significantly at λ=1, the second arm after K=50 to do so.
 
 ### Controls passed
 
@@ -64,10 +92,17 @@ the differences above attributable to the swept factor:
 | K=10, K=50 | `FLAT`, `ORACLE` | yes |
 | W=50, W=200 | `FLAT`, `ORACLE`, `FROZEN-C`, `APPEND-C`, `HISTORY-C` | yes — only `WINDOW-C`/`REPLAY-C` read `W` |
 | R=25, R=100 | the above **plus `WINDOW-C`** | yes — only `REPLAY-C` reads `R` |
+| λ=0.25/0.5/1.0 | **`FLAT` only** | yes — `FLAT` holds no learned operator, so no weight to reprice; **every** other condition, `ORACLE` included, changes |
+
+The λ control is the sharpest of all: `FLAT` reproduces core to the byte because
+it carries no abstraction whose weight λ could change, while `ORACLE` — which
+does carry `XOR`/`MUX`/`MAJ` — moves for the first time in any arm. A λ run in
+which `ORACLE` had stayed identical would have been the old wiring bug, not a
+result.
 
 ---
 
-## 3. The `T` collapse is the most robust finding in the project
+## 3. The `T` collapse: robust to `N`/`K`/`W`/`R`, dissolved only by λ
 
 Mean paired per-stream charged cost in `T` versus `FLAT` (positive = worse than
 fixed primitives):
@@ -82,19 +117,35 @@ fixed primitives):
 | W=200 | +4,463,874 | +7,314,092 | +4,880,950 | +4,843,730 | +4,948,476 | −7,417,580 |
 | R=25 | +4,463,874 | +7,314,092 | +4,880,950 | +4,511,154 | +3,897,770 | −7,417,580 |
 | R=100 | +4,463,874 | +7,314,092 | +4,880,950 | +4,511,154 | +4,113,523 | −7,417,580 |
+| λ=0.25 | +5,065,263 | +6,939,862 | +4,024,402 | +4,038,996 | +4,511,462 | −6,237,349 |
+| λ=0.5 | +2,837,990\* | +5,217,232 | +861,142\* | +1,445,111\* | +715,903\* | −5,468,658 |
+| λ=1.0 | +236,362\* | +2,861,895 | −453,247\* | −280,132\* | −499,070\* | −1,475,319 |
 
-**35 of 35 learned policy × arm cells are worse than `FLAT`**, and `ORACLE` gains
-7.4M candidates per stream in every one. Not one setting of `N`, `K`, `W`, or `R`
-recovers any part of the threshold regime's leverage. `docs/core_result.md` §5.5
-attributes this to the endogenous-corpus loop — MAJ is never mined because the
-enumerator returns the cheapest program for a truth table, not the generator's —
-and Stage 4 confirms that no library-maintenance parameter can reach it. **This
-is a miner/corpus problem, and it is now demonstrated not to be a policy-tuning
-problem.**
+`*` marks a 95% stream-bootstrap interval that includes zero — i.e. no longer
+distinguishable from `FLAT`.
 
-The best any arm does is soften it: K=50 and W=50 cut `WINDOW-C`'s `T` penalty by
-about a quarter, and K=50 cuts `APPEND-C`'s by a third — both by mining less
-often or from less history, i.e. by learning *less*.
+**Across the seven `N`/`K`/`W`/`R` arms, 35 of 35 learned policy × arm cells are
+worse than `FLAT`** and `ORACLE` gains a flat 7.4M per stream in every one. Not
+one setting of `N`, `K`, `W`, or `R` recovers any part of the threshold regime,
+and the `ORACLE` column is *bit-identical* down all seven rows — none of those
+factors touches `T` at all. `docs/core_result.md` §5.5 attributes this to the
+endogenous-corpus loop: `MAJ` is never mined because the enumerator returns the
+cheapest program for a truth table, not the generator's.
+
+**λ is the one Stage 4 factor that reaches `T`, and it confirms the diagnosis
+rather than contradicting it.** As macros are priced less generously the learner
+penalty falls monotonically, and by λ = 1 it is statistically gone for four of
+five policies: only `APPEND-C` is still significantly worse than `FLAT`, while
+`FROZEN-C`/`HISTORY-C`/`WINDOW-C`/`REPLAY-C` are indistinguishable from it (point
+estimates dip slightly negative but every interval includes zero — **no learner
+significantly beats `FLAT` in `T` at any λ**). The decisive tell is the `ORACLE`
+column: its true-`MAJ` advantage collapses in lock-step, from −7.4M to −1.5M. λ
+does not let the learners *find* the threshold structure; it prices *all* macro
+leverage in `T` toward zero — the polluting learned macros that made learning
+actively harmful and `ORACLE`'s correct `MAJ` alike. The `T` collapse is a
+compression/pollution phenomenon, λ is the pollution knob, and that is exactly
+why it is the only knob that moves it. **A miner/corpus problem, still not a
+policy-tuning one.**
 
 ---
 
@@ -220,45 +271,61 @@ as such.**
 
 ---
 
-## 8. Void arms: λ is not wired into the search machine
+## 8. λ, now wired: less generous macro pricing helps the learners
 
-**The three macro-weight arms (§30.2, λ ∈ {0.25, 0.5, 1.0}) produced no
-experiment.** All three are byte-identical to the core run in **all seven
-conditions and all 6,000 tasks each**.
+**In the first pass the three macro-weight arms (§30.2) were void** — λ was
+declared, range-checked, and folded into the config hash, but never reached the
+search machine, so every λ run reproduced core byte-for-byte in all seven
+conditions. `ast::abstraction_weight` implemented §5.2's `weight(A, λ) =
+1 + ⌈λ·(o_A − 1)⌉` and was unit-tested, but nothing called it; every library was
+built through a `learned_operator` that hardcoded `weight = 1`. That diagnosis
+is preserved verbatim in `runs/stage4-lambda*-void-prewiring/`, which **must not
+be cited as a λ sensitivity result.**
 
-This is not "λ has no effect". It was verified not to be an invocation error:
+**λ is now wired as a single cost model.** §5.2 redefines the language cost
+`C(A(·)) = w_A(λ) + Σ C(aᵢ)`, §4.4 makes that same `C` the quantity that controls
+enumeration, and §9's greedy-MDL objective is corpus description length under
+`C`. So λ enters in two coupled places, not one: the miner scores compression
+with the weighted `C` (an expensive macro compresses the corpus by less, so a
+different set gets promoted) **and** every priced library — policy, `ORACLE`,
+and the §12.7 leverage pass — is built with `w_A(λ)`-weighted operators. The
+enumerator needed no change: it already prices each call at `operator.weight()`,
+and that weight is part of the library pricing-cache signature, so a λ-weighted
+library cannot collide with a λ = 0 cached price. At λ = 0, `w_A = 1` for every
+abstraction, and the core run reproduces to the byte — the regression that
+certifies the wiring, now a standing test (`mine::lambda_zero_prices_a_mined_
+operator_at_one` plus the whole λ = 0 suite).
 
-- each run's saved `config.json` records the intended `cost_model_lambda`
-  (0.25 / 0.5 / 1.0) and each has a distinct configuration hash
-  (`d54bef32…`, `f7e4384f…`, `d3519f2b…` against core's `1d6b15c0…`);
-- yet every `charged_cost`, every solved flag, and every promotion is identical
-  to core.
+The result is the opposite of a survival check: **pricing macros less generously
+makes the learned policies better, not worse.**
 
-The cause is in the source. `ast::abstraction_weight` implements §5.2's
-`weight(A, λ) = 1 + ceil(λ · (expanded_operator_nodes(A) − 1))` and is unit
-tested (`abstraction_weight_follows_the_spec_formula`), but **nothing calls it**.
-Its own doc comment says *"Not activated in the initial core run."*
-`ast::WEIGHT_LAMBDAS` is likewise referenced only from a doc comment. Every
-`SearchLibrary` is built through `ast::learned_operator`, which hardcodes
-`weight = 1`; the parameterised `learned_operator_with` exists and is used only
-by `ORACLE`, for display names. `ExperimentConfig::cost_model_lambda` is range
-checked and folded into the config hash, then never read.
+| λ | best learned vs `FLAT` (solve) | best vs `FLAT` (cost) | `ORACLE` solve | promotions |
+|---|---:|---:|---:|---:|
+| 0 (core) | +3.53 pp | −15.7M | 81.8% | 493 |
+| 0.25 | +6.57 pp | −20.4M | 78.1% | 451 |
+| 0.5 | +12.23 pp | −24.3M | 76.4% | 398 |
+| 1.0 | **+13.57 pp** | −21.6M | **71.8%** | 315 |
 
-So §30.2 is **blocked on unimplemented functionality**, not merely unrun. Wiring
-it is not a one-line change: λ has to reach the six `SearchLibrary` construction
-sites (`policies.rs` ×3, `mine.rs`, `leverage.rs`, `analysis.rs`), and because
-the miner scores candidates with `language_cost`, changing operator weights
-changes *what gets mined* as well as what search costs — §30.2's own checklist
-says "recompute abstraction search weights" **and** "reprice relevant
-libraries". It also touches the enumerator's cost model, which rule 9 makes the
-canonical definition of search order.
+The two columns move in opposite directions, and that is the whole story. The
+core's central pathology (§8.2, `docs/core_result.md`) was vocabulary pollution:
+the greedy-MDL miner promotes trivial 2-node macros that compress the solved
+corpus but widen the enumerator's branching factor, so the learners underperform
+`FLAT`. λ taxes exactly those macros — a 2-node concept that saved one node per
+call now barely pays for itself — so the miner promotes fewer of them (493 → 315
+promotions) and the pollution that dragged the learners down is suppressed. The
+same tax falls on `ORACLE`'s genuinely useful `XOR`/`MUX`/`MAJ`, which is why
+`ORACLE` degrades in the same sweep: λ cannot tell a polluting macro from a
+leveraged one, it only makes *all* macros cost more to invoke. The learners win
+because they had more pollution to lose.
 
-The one reassuring property: at λ = 0 the formula gives `1 + ceil(0) = 1`, the
-current constant, so wiring it would be backward compatible and the core run
-would have to reproduce exactly — a ready-made validation test.
-
-The three runs are retained under `runs/stage4-lambda*/` as the evidence for
-this diagnosis. **They must not be cited as a λ sensitivity result.**
+This does not overturn the core result; it sharpens its mechanism. "No learned
+policy beats `FLAT`" was a statement about the frozen λ = 0 cost model, and it
+holds there. Under a stricter macro price the learners do beat `FLAT` — by up to
+13.6 pp — precisely because that price removes the pollution the core identified.
+The compression/leverage decoupling (ρ < 0, §2) survives every λ arm, and the
+`T` collapse dissolves for the reason §3 gives. λ is a coherent robustness axis
+whose answer is: **the core's negative headline is specific to the generous
+primary cost model, and the mechanism behind it is the one the core named.**
 
 ---
 
@@ -285,25 +352,39 @@ this diagnosis. **They must not be cited as a λ sensitivity result.**
 
 ## 10. What Stage 4 changes in the core write-up
 
-Nothing in `docs/core_result.md` §8.1 is retracted. Three entries gain a
+Nothing in `docs/core_result.md` §8.1 is retracted. Four entries gain a
 robustness qualifier:
 
 1. **§8.1 item 4 (replay did not improve the returning regime)** — keep the
    direction, drop the strength. The estimate is `R`-dependent: significant at
    `R = 50`, indistinguishable from zero at `R = 100`, where `REPLAY-C` becomes
-   the best learned policy. Replay is not harmful; it was under-resourced.
-2. **§8.1 item 5 (ρ = −0.300)** — robust in six of seven arms but **null at
-   `K = 50`**. The decoupling is a property of frequent mining on small corpora.
+   the best learned policy. The three λ arms agree — contrast 2 is null in all
+   of them. Replay is not harmful; it was under-resourced.
+2. **§8.1 item 5 (ρ = −0.300)** — robust in nine of ten arms, **null only at
+   `K = 50`**. The three λ arms keep it negative and significant (−0.239, −0.371,
+   −0.322). The decoupling is a property of frequent mining on small corpora, not
+   of the macro price.
 3. **§8.2's "aggregate win is parity-regime leverage"** — unchanged in direction
-   and strengthened in magnitude: at `K = 10` the best learned policy beats
-   `FLAT` by 20.7M candidates and 6.85 pp, well above the core's 15.7M and
-   3.53 pp. The core setting was not the best available; it was the frozen one.
+   and strengthened in magnitude by two different factors: at `K = 10` the best
+   learned policy beats `FLAT` by 20.7M candidates and 6.85 pp, and under a
+   stricter macro price it does better still — **+13.57 pp at λ = 1**. The core
+   setting was neither the best available nor the most favourable cost model; it
+   was the frozen one.
 
-And one is strengthened to the point of being the project's firmest result:
+And two findings the core stated at full strength are now bounded:
 
-4. **The `T` collapse.** 35 of 35 learned policy × arm cells lose to `FLAT` in
-   `T` while `ORACLE` gains 7.4M per stream in every one. No value of `N`, `K`,
-   `W`, or `R` recovers it.
+4. **The `T` collapse.** Robust to library maintenance — 35 of 35 learned
+   policy × arm cells lose to `FLAT` across the `N`/`K`/`W`/`R` arms, `ORACLE`
+   bit-identical throughout — but **not to the cost model**: it softens
+   monotonically with λ and is statistically gone by λ = 1 for four of five
+   policies, in lock-step with `ORACLE`'s own `MAJ` advantage. This *supports*
+   the core's compression/pollution diagnosis (§3); it does not reopen the
+   miner/corpus question.
+5. **§7's core headline "no learned policy beats `FLAT`"** is specific to the
+   λ = 0 primary cost model. It holds there and at every `N`/`K`/`W`/`R` setting,
+   but under a less generous macro price the learners *do* beat `FLAT` — by up to
+   13.6 pp — because that price removes the vocabulary pollution the core named
+   as the cause. The negative headline and its mechanism are the same fact (§8).
 
 ## Reproducing
 
@@ -318,4 +399,6 @@ cargo run --release --example contrast_probe -- runs/stage4-<arm>   # contrasts 
 `contrast_probe` loads a finished run and calls the same `stats.rs` estimators
 the core result used; run against `runs/stage3-core-12s` it reproduces every
 published core number exactly, which is the check that the numbers above are
-comparable to the core's.
+comparable to the core's. For the λ arms, `<arm>` is `lambda025` / `lambda050`
+/ `lambda100`; contrast 5 (Spearman ρ over `analysis/leverage.json`, stream
+bootstrap) is −0.239 / −0.371 / −0.322, all intervals excluding zero.

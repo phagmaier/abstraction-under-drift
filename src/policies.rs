@@ -48,8 +48,9 @@ use std::ops::Range;
 
 use crate::abstraction::{AbstractionLibrary, Metadata, SearchLibrary};
 use crate::ast::{
-    Abstraction, Library, Node, count_operator_nodes, expand, learned_operator,
-    learned_operator_with, normalize, operator_truth_table, substitute, validate_node,
+    Abstraction, Library, Node, abstraction_weight, count_operator_nodes, expand,
+    learned_operator_lambda, learned_operator_with, normalize, operator_truth_table, substitute,
+    validate_node,
 };
 use crate::benchmark::TASKS_PER_REGIME;
 use crate::errors::{AstError, CandidateFilterError, PolicyError, SchemaError};
@@ -279,6 +280,7 @@ impl CandidateFilter {
         mining: &MiningResult,
         filtered: &CandidateFilterReport,
         provenance: &[TaskSolutionProvenance],
+        lambda: f64,
     ) -> Result<DependencyClosure, CandidateFilterError> {
         validate_provenance(provenance)?;
         let mined_ids: BTreeSet<String> = mining
@@ -334,7 +336,8 @@ impl CandidateFilter {
             }
 
             let abstraction = Abstraction::new(concept_id.clone(), original.arity(), body);
-            let (utility, num_uses, rewritten) = rescore_and_rewrite(&current, &abstraction);
+            let (utility, num_uses, rewritten) =
+                rescore_and_rewrite(&current, &abstraction, &definitions, lambda)?;
             if utility.net < mining.min_utility {
                 rejected.push(DependencyClosureRejection::UtilityBelowMinimum {
                     concept_id: old_id.to_owned(),
@@ -346,7 +349,7 @@ impl CandidateFilter {
 
             let mut with_candidate = definitions.clone();
             with_candidate.insert(concept_id.clone(), abstraction.clone());
-            let operator = learned_operator(&abstraction, &with_candidate)?;
+            let operator = learned_operator_lambda(&abstraction, &with_candidate, lambda)?;
             let candidate = MinedAbstraction {
                 abstraction,
                 operator,
@@ -372,7 +375,7 @@ impl CandidateFilter {
 
         let mut operators = PRIMITIVE_OPERATORS.to_vec();
         for abstraction in definitions.values() {
-            operators.push(learned_operator(abstraction, &definitions)?);
+            operators.push(learned_operator_lambda(abstraction, &definitions, lambda)?);
         }
         let library = SearchLibrary::new(operators).with_abstractions(definitions);
         library.validate()?;
@@ -604,7 +607,10 @@ impl PolicyContext {
             replay_reservoir: config.replay_reservoir as usize,
             append_per_checkpoint: config.append_per_checkpoint as usize,
             candidate_filter: config.candidate_filter,
-            mine_config: MineConfig::default(),
+            mine_config: MineConfig {
+                cost_model_lambda: config.cost_model_lambda,
+                ..MineConfig::default()
+            },
             reservoir_seed: reservoir_seed(config.random_seed, stream_id),
             overmine_factor: DEFAULT_OVERMINE_FACTOR,
         })
@@ -767,10 +773,17 @@ fn solution_of(
 }
 
 /// Assemble and validate a search library from a dependency-closed definition set.
-pub fn build_library(definitions: AbstractionLibrary) -> Result<SearchLibrary, PolicyError> {
+///
+/// `lambda` is the §5.2 cost model: every learned operator is priced at its
+/// `w_A(lambda)` search weight, so the enumerator sees the same macro cost the
+/// miner scored under.  At `lambda = 0` every weight is `1` (the primary model).
+pub fn build_library(
+    definitions: AbstractionLibrary,
+    lambda: f64,
+) -> Result<SearchLibrary, PolicyError> {
     let mut operators = PRIMITIVE_OPERATORS.to_vec();
     for abstraction in definitions.values() {
-        operators.push(learned_operator(abstraction, &definitions)?);
+        operators.push(learned_operator_lambda(abstraction, &definitions, lambda)?);
     }
     let library = SearchLibrary::new(operators).with_abstractions(definitions);
     library.validate()?;
@@ -801,8 +814,9 @@ fn rebuild_with_iterations(
     iterations: usize,
     keep: usize,
 ) -> Result<SearchLibrary, PolicyError> {
+    let lambda = ctx.mine_config.cost_model_lambda;
     if provenance.is_empty() || iterations == 0 || keep == 0 {
-        return build_library(seed.clone());
+        return build_library(seed.clone(), lambda);
     }
 
     let corpus: Vec<Node> = provenance
@@ -812,7 +826,7 @@ fn rebuild_with_iterations(
     let mining = mine_with_seed(&corpus, seed, &ctx.mine_config_for(iterations))?;
     let filter = CandidateFilter::new(ctx.candidate_filter)?;
     let filtered = filter.filter(&mining, provenance)?;
-    let closure = filter.close_dependencies(&mining, &filtered, provenance)?;
+    let closure = filter.close_dependencies(&mining, &filtered, provenance, lambda)?;
 
     let mut definitions = seed.clone();
     let promoted: Vec<&MinedAbstraction> = closure.abstractions.iter().take(keep).collect();
@@ -822,7 +836,8 @@ fn rebuild_with_iterations(
             candidate.abstraction.clone(),
         );
     }
-    Ok(build_library(definitions)?.with_lineage_metadata(lineage_metadata(&mining, &promoted)))
+    Ok(build_library(definitions, lambda)?
+        .with_lineage_metadata(lineage_metadata(&mining, &promoted)))
 }
 
 /// §12.6/§12.9 provenance for one rebuild: what the miner cost, and what each
@@ -1042,6 +1057,7 @@ impl Oracle {
         // Handcrafted operators keep readable display names so that ORACLE rows
         // in an output table are legible; display names are deliberately outside
         // the pricing signature, so this cannot affect any recorded number.
+        let lambda = self.ctx.mine_config.cost_model_lambda;
         let mut operators = PRIMITIVE_OPERATORS.to_vec();
         for abstraction in chosen {
             let display = match abstraction.arity {
@@ -1049,10 +1065,14 @@ impl Oracle {
                 _ if abstraction.concept_id == self.mux.concept_id => "MUX",
                 _ => "MAJ",
             };
+            // ORACLE's handcrafted macros are priced under the same §5.2 weight
+            // as any learned operator, so a lambda arm penalizes its XOR/MUX/MAJ
+            // exactly as it penalizes the learners' concepts.  Display names stay.
+            let weight = abstraction_weight(abstraction, lambda, &definitions)?;
             operators.push(learned_operator_with(
                 abstraction,
                 &definitions,
-                1,
+                weight,
                 Some(display),
             )?);
         }
@@ -1580,7 +1600,7 @@ mod tests {
         assert_eq!(filtered.accepted.len(), 1, "{:?}", filtered.rejected);
 
         let closure = candidate_filter
-            .close_dependencies(&mining, &filtered, &provenance)
+            .close_dependencies(&mining, &filtered, &provenance, 0.0)
             .unwrap();
         assert_eq!(closure.abstractions.len(), 1, "{:?}", closure.rejected);
         let rebuilt = &closure.abstractions[0];

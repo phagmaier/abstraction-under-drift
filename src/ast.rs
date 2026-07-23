@@ -534,6 +534,27 @@ pub fn abstraction_weight(
     Ok((1 + scaled).max(0) as u32)
 }
 
+/// The §5.2 search-weight table `w_A(lambda)` for every abstraction in `library`.
+///
+/// This is the map [`language_cost_weighted`] consumes: an abstraction call costs
+/// its `w_A(lambda)`, everything else costs 1.  At `lambda = 0` every weight is
+/// exactly `1` (`1 + ceil(0) = 1`), so a weighted cost equals the unweighted
+/// [`language_cost`] and the primary (`lambda = 0`) cost model is recovered
+/// byte-for-byte — the regression that guards this whole feature.
+pub fn abstraction_weights(
+    library: &Library,
+    lambda: f64,
+) -> Result<HashMap<String, u32>, AstError> {
+    let mut weights = HashMap::with_capacity(library.len());
+    for abstraction in library.values() {
+        weights.insert(
+            abstraction.concept_id.clone(),
+            abstraction_weight(abstraction, lambda, library)?,
+        );
+    }
+    Ok(weights)
+}
+
 // ---------------------------------------------------------------------------
 // 5.1 / 5.2  Learned operators (bridge from an abstraction body to operators)
 // ---------------------------------------------------------------------------
@@ -605,6 +626,20 @@ pub fn learned_operator(
     library: &Library,
 ) -> Result<Operator, AstError> {
     learned_operator_with(abstraction, library, 1, None)
+}
+
+/// Build the unified [`Operator`] for a learned abstraction under cost model
+/// `lambda` (§5.2), i.e. with search weight `w_A(lambda)` rather than a fixed 1.
+///
+/// At `lambda = 0` this is identical to [`learned_operator`] (`w_A(0) = 1`), so
+/// every priced library reduces to the primary cost model when `lambda` is off.
+pub fn learned_operator_lambda(
+    abstraction: &Abstraction,
+    library: &Library,
+    lambda: f64,
+) -> Result<Operator, AstError> {
+    let weight = abstraction_weight(abstraction, lambda, library)?;
+    learned_operator_with(abstraction, library, weight, None)
 }
 
 /// Build the unified [`Operator`] for a learned abstraction.

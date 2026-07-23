@@ -62,15 +62,16 @@
 //! utility are broken by `(arity asc, definition cost asc, normalized text asc)`.
 //! Two runs over the same corpus produce byte-identical libraries.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::abstraction::{AbstractionLibrary, SearchLibrary};
 use crate::ast::{
-    Abstraction, Library, MAX_ABSTRACTION_ARITY, MIN_ABSTRACTION_ARITY, Node, evaluate_truth_table,
-    expand, language_cost, learned_operator, operator_truth_table, to_normalized_text,
-    validate_abstraction, validate_node,
+    Abstraction, Library, MAX_ABSTRACTION_ARITY, MIN_ABSTRACTION_ARITY, Node, abstraction_weight,
+    abstraction_weights, evaluate_truth_table, expand, language_cost, language_cost_weighted,
+    learned_operator_lambda, operator_truth_table, to_normalized_text, validate_abstraction,
+    validate_node,
 };
-use crate::errors::MineError;
+use crate::errors::{AstError, MineError};
 use crate::operators::{
     Operator, PRIMITIVE_OPERATORS, canonical_operator_truth_table, compute_concept_id,
 };
@@ -102,7 +103,10 @@ pub const HOLE_BUDGET_MULTIPLE: u32 = 2;
 /// Inputs to a mining run.
 ///
 /// The defaults reproduce the spike's `mine(programs, max_arity=3, iterations=3)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Eq` is deliberately not derived: [`cost_model_lambda`](Self::cost_model_lambda)
+/// is an `f64`.  Nothing keys a map on a `MineConfig` or needs total equality.
+#[derive(Debug, Clone, PartialEq)]
 pub struct MineConfig {
     /// Largest abstraction arity to propose (`1..=3`; the project caps at 3).
     pub max_arity: u32,
@@ -122,6 +126,13 @@ pub struct MineConfig {
     /// `1` means "must strictly pay for itself"; raising it mines only
     /// abstractions that earn a real margin.
     pub min_utility: i64,
+    /// §5.2 macro-weight `lambda`.  A learned call costs `w_A(lambda) =
+    /// 1 + ceil(lambda*(o_A - 1))` language nodes rather than 1, where `o_A` is
+    /// the abstraction's expanded operator-node count.  The greedy-MDL objective
+    /// prices the corpus under this same weight, so `lambda` changes *what gets
+    /// mined*, not only what search costs.  `0.0` is the primary cost model and
+    /// reproduces it byte-for-byte.
+    pub cost_model_lambda: f64,
 }
 
 impl Default for MineConfig {
@@ -132,6 +143,7 @@ impl Default for MineConfig {
             iterations: DEFAULT_ITERATIONS,
             shortlist: DEFAULT_SHORTLIST,
             min_utility: 1,
+            cost_model_lambda: 0.0,
         }
     }
 }
@@ -611,9 +623,15 @@ fn rewrite(node: &Node, body: &Node, arity: u32, concept_id: &str, uses: &mut us
     }
 }
 
-/// Total language cost of a corpus.
-fn corpus_cost(corpus: &[Node]) -> u32 {
-    corpus.iter().map(language_cost).sum()
+/// Total language cost of a corpus under the §5.2 per-abstraction weight table.
+///
+/// At `lambda = 0` every weight in `weights` is `1`, so this equals
+/// [`corpus_cost`] exactly.
+fn corpus_cost_weighted(corpus: &[Node], weights: &HashMap<String, u32>) -> u32 {
+    corpus
+        .iter()
+        .map(|program| language_cost_weighted(program, weights))
+        .sum()
 }
 
 /// Re-score one definition exactly and rewrite its top-down occurrences.
@@ -621,11 +639,25 @@ fn corpus_cost(corpus: &[Node]) -> u32 {
 /// Policy-layer dependency closure uses this after inlining a rejected
 /// prerequisite. It is intentionally the same rewrite and accounting path as
 /// mining, so a post-filter candidate cannot retain stale utility statistics.
+///
+/// `library` holds the definitions already in scope (every call `corpus` and
+/// `abstraction.body` may make), and `lambda` is the §5.2 cost model.  The
+/// abstraction's own call is priced at `w_A(lambda)` alongside them, so a macro
+/// that is expensive to invoke compresses the corpus by less — the objective the
+/// enumerator prices under.  At `lambda = 0` all weights are `1` and this is the
+/// primary MDL objective exactly.
 pub fn rescore_and_rewrite(
     corpus: &[Node],
     abstraction: &Abstraction,
-) -> (Utility, usize, Vec<Node>) {
-    let cost_before = corpus_cost(corpus);
+    library: &Library,
+    lambda: f64,
+) -> Result<(Utility, usize, Vec<Node>), AstError> {
+    let mut weights = abstraction_weights(library, lambda)?;
+    weights.insert(
+        abstraction.concept_id.clone(),
+        abstraction_weight(abstraction, lambda, library)?,
+    );
+    let cost_before = corpus_cost_weighted(corpus, &weights);
     let mut uses = 0;
     let rewritten: Vec<Node> = corpus
         .iter()
@@ -639,9 +671,9 @@ pub fn rescore_and_rewrite(
             )
         })
         .collect();
-    let definition_cost = language_cost(&abstraction.body) as i64;
-    let corpus_saving = cost_before as i64 - corpus_cost(&rewritten) as i64;
-    (
+    let definition_cost = language_cost_weighted(&abstraction.body, &weights) as i64;
+    let corpus_saving = cost_before as i64 - corpus_cost_weighted(&rewritten, &weights) as i64;
+    Ok((
         Utility {
             corpus_saving,
             definition_cost,
@@ -649,7 +681,7 @@ pub fn rescore_and_rewrite(
         },
         uses,
         rewritten,
-    )
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -688,7 +720,10 @@ pub fn mine_with_seed(
             .map_err(|source| MineError::InvalidCorpusProgram { index, source })?;
     }
 
-    let original_cost = corpus_cost(corpus);
+    let original_cost = corpus_cost_weighted(
+        corpus,
+        &abstraction_weights(&library, config.cost_model_lambda)?,
+    );
     let mut current: Vec<Node> = corpus.to_vec();
     let mut mined: Vec<MinedAbstraction> = Vec::new();
 
@@ -705,7 +740,10 @@ pub fn mine_with_seed(
     let mut iteration_stats: Vec<IterationStats> = Vec::new();
 
     for _ in 0..config.iterations {
-        let cost_before = corpus_cost(&current);
+        let cost_before = corpus_cost_weighted(
+            &current,
+            &abstraction_weights(&library, config.cost_model_lambda)?,
+        );
         let candidates = propose(&current, config.max_arity, config.max_holes);
         let mut stats = IterationStats {
             proposed: candidates.len(),
@@ -749,7 +787,8 @@ pub fn mine_with_seed(
             let abstraction = Abstraction::new(concept_id.clone(), arity, body);
 
             stats.exactly_scored += 1;
-            let (utility, uses, rewritten) = rescore_and_rewrite(&current, &abstraction);
+            let (utility, uses, rewritten) =
+                rescore_and_rewrite(&current, &abstraction, &library, config.cost_model_lambda)?;
             if utility.net < config.min_utility {
                 // Did not pay for itself once overlaps were accounted for.
                 continue;
@@ -779,14 +818,20 @@ pub fn mine_with_seed(
 
             let mut with_candidate = library.clone();
             with_candidate.insert(concept_id.clone(), abstraction.clone());
-            let operator = learned_operator(&abstraction, &with_candidate)?;
+            let operator =
+                learned_operator_lambda(&abstraction, &with_candidate, config.cost_model_lambda)?;
+            // `cost_before` prices `current` under the library weights; the
+            // candidate is absent from `current`, so it equals the weighted
+            // pre-rewrite cost `rescore_and_rewrite` used, and the weighted
+            // post-rewrite cost is exactly `cost_before - corpus_saving`.
+            let cost_after = (cost_before as i64 - utility.corpus_saving) as u32;
             best = Some((
                 MinedAbstraction {
                     abstraction,
                     operator,
                     utility,
                     num_uses: uses,
-                    compression_ratio: ratio(corpus_cost(&rewritten), cost_before),
+                    compression_ratio: ratio(cost_after, cost_before),
                 },
                 rewritten,
             ));
@@ -812,7 +857,10 @@ pub fn mine_with_seed(
     // on top of an existing library the corpus already contains learned calls.
     assert_semantic_equivalence(corpus, seed, &current, &library)?;
 
-    let final_cost = corpus_cost(&current);
+    let final_cost = corpus_cost_weighted(
+        &current,
+        &abstraction_weights(&library, config.cost_model_lambda)?,
+    );
     Ok(MiningResult {
         abstractions: mined,
         source_corpus: corpus.to_vec(),
@@ -1081,6 +1129,46 @@ mod tests {
         let first = &result.abstractions[0];
         // XOR over two parameters: `#0 != #1`, i.e. bits 01 and 10 set.
         assert_eq!(first.operator.truth_table(), 0b0110);
+    }
+
+    #[test]
+    fn lambda_zero_prices_a_mined_operator_at_one() {
+        // The §5.2 regression: at lambda = 0 every learned operator weighs 1, so
+        // the whole existing suite (which runs at lambda = 0) is the guarantee
+        // that the primary cost model is untouched.  XOR's expanded body has four
+        // operator nodes, so this is a case where a bug would be visible.
+        let result = mine(&xor_corpus(), &MineConfig::default()).unwrap();
+        assert_eq!(result.abstractions[0].operator.weight(), 1);
+    }
+
+    #[test]
+    fn lambda_reaches_the_miner_objective_and_the_operator_weights() {
+        let corpus = xor_corpus();
+        let base = mine(&corpus, &MineConfig::default()).unwrap();
+        assert_eq!(base.abstractions[0].operator.truth_table(), 0b0110);
+
+        let heavy = mine(
+            &corpus,
+            &MineConfig {
+                cost_model_lambda: 1.0,
+                ..MineConfig::default()
+            },
+        )
+        .unwrap();
+
+        // A silently-inert lambda — the defect this feature fixes — would make
+        // `heavy` byte-identical to `base`.  At lambda = 1, XOR is priced at its
+        // real four-node expansion, so either it stops paying for itself or it is
+        // mined at weight 4; both are observable, an unchanged result is not.
+        let changed = heavy.abstractions.len() != base.abstractions.len()
+            || heavy.abstractions.iter().any(|a| a.operator.weight() != 1);
+        assert!(changed, "lambda = 1 produced an unchanged mining result");
+
+        // Every operator the lambda run does mine carries exactly its w_A(lambda).
+        for a in &heavy.abstractions {
+            let expected = abstraction_weight(&a.abstraction, 1.0, &heavy.library).unwrap();
+            assert_eq!(a.operator.weight(), expected);
+        }
     }
 
     #[test]

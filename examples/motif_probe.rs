@@ -107,7 +107,10 @@ fn main() {
         }
 
         for (name, abstraction) in motifs() {
-            let (utility, uses, _) = rescore_and_rewrite(&corpus, &abstraction);
+            // The motifs are base-primitive definitions with no library
+            // dependencies, probed under the primary (`lambda = 0`) cost model.
+            let (utility, uses, _) =
+                rescore_and_rewrite(&corpus, &abstraction, &Library::new(), 0.0).expect("rescore");
             println!(
                 "  {name}  occurs in corpus: {uses:>4} uses   \
                  net utility {:>6}  (saving {}, definition {})",

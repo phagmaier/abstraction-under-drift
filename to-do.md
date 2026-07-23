@@ -526,27 +526,35 @@ reversed (contrast 2, replay in P′; contrast 5, ρ = −0.300), one null (3-S)
 
 One factor at a time around the frozen primary config. **No Cartesian product.**
 
-**Ten arms declared in `docs/robustness_plan.md` before running; seven valid.
-Results in `docs/robustness_report.md`.** Zero failures and zero mining
-blackouts in every arm. The `T` collapse is robust in 35 of 35 learned
-policy × arm cells; contrast 2 is **not** robust.
+**Ten arms declared in `docs/robustness_plan.md` before running; all ten now
+valid** (the three λ arms, once void, are wired and rerun). Results in
+`docs/robustness_report.md`. Zero failures and zero mining blackouts in every
+arm. The `T` collapse is robust to `N`/`K`/`W`/`R` (35 of 35 cells) but softens
+under λ and dissolves at λ = 1; contrasts 1/4/5 robust; contrast 2 **not**
+robust. Two §30 items remain unrunnable: alternative regime orders (human
+inspection gate + preregistration) and five-input (a domain port).
 
 - [x] `N=16` — run `stage4-n16`. `HISTORY-C` becomes the best learned policy
       (58.33% → 60.28%); core conclusions survive. **Caveat recorded before the
       arm was read:** `AppendC` uses `library_bound` as the *miner iteration
       count*, not as a bound, so the arm asks two questions at once.
-- [ ] Macro weight sensitivity λ ∈ {0.25, 0.5, 1.0} (§5.2). **BLOCKED — λ is not
-      wired into the search machine.** `ast::abstraction_weight` implements the
-      §5.2 formula and is unit-tested, but nothing calls it ("Not activated in
-      the initial core run"); every library is built through `learned_operator`,
-      which hardcodes `weight = 1`. `cost_model_lambda` is validated and hashed,
-      then ignored. All three arms came out byte-identical to core in all seven
-      conditions — verified not to be an invocation error (distinct config
-      hashes, correct λ in each saved `config.json`). Wiring it touches six
-      `SearchLibrary` construction sites and changes the miner's objective as
-      well as search cost, so it is a real decision, not a mechanical step.
-      λ = 0 reduces to the current constant, so the core run is a ready-made
-      regression test for any implementation.
+- [x] Macro weight sensitivity λ ∈ {0.25, 0.5, 1.0} (§5.2). **DONE — λ is now
+      wired as a single cost model.** Was blocked: `ast::abstraction_weight`
+      implemented the §5.2 formula but had no callers, so all three arms came out
+      byte-identical to core (void; preserved under
+      `runs/stage4-lambda*-void-prewiring/`). Now `w_A(λ)` reaches the greedy-MDL
+      objective (`mine::rescore_and_rewrite` scores compression under the weighted
+      `C`) **and** every priced library (`policies::build_library`,
+      `close_dependencies`, ORACLE, `analysis::single_concept_library`,
+      `leverage::make_library`) via `ast::learned_operator_lambda`. The enumerator
+      was already weight-aware. λ = 0 reproduces `stage3-core-12s` byte-for-byte
+      (regression test `mine::lambda_zero_prices_a_mined_operator_at_one` + the
+      whole λ = 0 suite; a full 12-stream λ = 0 rerun matched all 42,000 rows).
+      Result (`docs/robustness_report.md` §8): pricing macros less generously
+      makes the learners **better**, best-vs-FLAT rising +3.53 pp → +13.57 pp at
+      λ = 1, while ORACLE degrades — the vocabulary-pollution mechanism the core
+      named. The `T` collapse dissolves by λ = 1 (§3); contrasts 1/4/5 robust;
+      contrast 2 null in all three arms.
 - [ ] Alternative regime orders (reported separately, never merged into the main
       estimate). **BLOCKED on a human decision.** `Regime::ALL` is a hardcoded
       `const` array; this needs a code change *and* a new frozen manifest, and

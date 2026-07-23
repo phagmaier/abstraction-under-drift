@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use crate::abstraction::{AbstractionLibrary, SearchLibrary};
-use crate::ast::{Abstraction, Library, Node, learned_operator, operator_truth_table, parse};
+use crate::ast::{
+    Abstraction, Library, Node, learned_operator_lambda, operator_truth_table, parse,
+};
 use crate::enumerator::core_cost_model;
 use crate::errors::{AstError, MineError, OperatorError, ParseError, PoolError, PricingError};
 use crate::mincost::BaseComplexityTables;
@@ -127,9 +129,12 @@ fn make_library(
             )));
         }
     }
+    // Stage 1's manual leverage gate is the frozen `lambda = 0` cost model
+    // (`w_A = 1`); routing it through the same helper keeps every priced learned
+    // operator in the crate on one code path, with no numeric change here.
     let operators = definitions
         .values()
-        .map(|abstraction| learned_operator(abstraction, &definitions))
+        .map(|abstraction| learned_operator_lambda(abstraction, &definitions, 0.0))
         .collect::<Result<Vec<_>, _>>()?;
     let mut all_operators = SearchLibrary::base().operators().to_vec();
     all_operators.extend(operators);
