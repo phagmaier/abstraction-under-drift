@@ -8,9 +8,9 @@
 
 **Status:** frozen for the Stage 3 core experiment
 
-**Preregistration source commit:** recorded in the metadata follow-up before any run
+**Preregistration source commit:** `7637b1a6534a73e95cf89cd0fb9bfe639d9a3365`
 
-**Code commit at freeze:** recorded in the metadata follow-up before any run
+**Code/miner commit at freeze:** `7637b1a6534a73e95cf89cd0fb9bfe639d9a3365`
 
 **Benchmark manifest content hash:** `34231d04541ada7b1a804ba50ccf72fce497c3234f6730991b7730eea4c34934`
 
