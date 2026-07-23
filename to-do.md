@@ -413,25 +413,29 @@ Diagnosis written up in `docs/stream7_blackout.md`; reproduce with
 
 ## Phase 6 — Freeze, run, analyze
 
-### 6.1 ☐ Freeze the contract (§13.2)
+### 6.1 ☑ Freeze the contract (§13.2)
 
-- [ ] Freeze the five primary contrasts **before looking at any final result**:
+- [x] Freeze the five primary contrasts **before looking at any final result**:
       HISTORY-C vs APPEND-C (cumulative cost); REPLAY-C vs WINDOW-C (cost in P′);
       APPEND-C vs FLAT (10-task penalty after S and T shifts); best learned vs
       FLAT (solve rate + cumulative cost); Spearman(promotion utility,
-      next-block leverage).
-- [ ] Freeze domain, learning parameters, benchmark choices, statistical design.
-- [ ] Write `docs/preregistration.md`. **Before Stage 3, not after.**
-- [ ] Persist every seed in the run manifest.
+      next-block leverage). Frozen in preregistration source commit `7637b1a`.
+- [x] Freeze domain, learning parameters, benchmark choices, statistical design.
+- [x] Write `docs/preregistration.md`. **Before Stage 3, not after.**
+- [x] Persist every seed in the run manifest. Run schema 1.1 uses a purpose-keyed
+      hexadecimal seed map (537 entries in the core run).
 
-### 6.2 ☐ Stage 3 — core run (§16)
+### 6.2 ☑ Stage 3 — core run (§16)
 
-- [ ] Final dry run on one stream.
-- [ ] All 7 policies × ≥12 streams. `N=8, K=25, W=100, R=50, M=1`, frozen primary
-      cost model.
-- [ ] Monitor without modifying design. Anything that looks wrong gets recorded,
-      not fixed mid-run.
-- [ ] Validate outputs: row counts, no missing checkpoints, all hashes stable.
+- [x] Final dry run on one stream, plus a deterministic rerun comparison.
+- [x] All 7 policies × 12 streams. `N=8, K=25, W=100, R=50, M=1`, frozen primary
+      cost model. Run id `stage3-core-12s`; 290.1 s.
+- [x] Monitor without modifying design. The process-wide high-water-memory
+      instrumentation limitation is recorded, not fixed mid-run.
+- [x] Validate outputs: 42,000 task rows, 1,680 complete checkpoint transitions,
+      zero failures, aligned manifests, representative semantics, dependency
+      closure, provenance, seeds, and dry/core hashes all passed. See
+      `docs/core_run_report.md`.
 
 ### 6.3 ☐ Required outputs (§18)
 

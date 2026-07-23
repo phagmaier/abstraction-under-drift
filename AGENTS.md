@@ -10,9 +10,9 @@ for being too slow. It is **gone** — deleted in `d9281e2`, not archived under
 values captured from it while it still ran; those values are a frozen contract,
 not a live comparison.
 
-> **Status:** everything through Phase 5.2 is done and green (`cargo test`,
-> 310 tests). Per-module state is in the Layout table below; `stats.rs`
-> (Phase 5.2, §13) is now written — every `src/` module exists.
+> **Status:** everything through Phase 6.2 is done and green (`cargo test`,
+> 311 tests). The Stage 3 core run is complete and validated; see
+> `docs/core_run_report.md`. Every `src/` module exists.
 >
 > The exact base-complexity tables are frozen in `benchmarks/base_complexity/`.
 > Complexity bins were chosen at the §10.1 gate on 2026-07-20 and live in
@@ -22,13 +22,12 @@ not a live comparison.
 > records the separate-pilot calibration (`B=372542`), positive transfer, debt,
 > and a ~0.22 h conservative release-runtime projection.
 >
-> **Read `docs/pilot_report.md` and `docs/full_run_report.md` before touching
-> policies or the miner.** The pilot found every learned policy losing to FLAT;
-> the parameter change in `b31e410` (`N=3`, `min_expanded_operator_nodes=4`)
-> inverted that, and the 12-stream run in `docs/full_run_report.md` is the
-> current evidence. Both are **pilot-stage** results: `docs/preregistration.md`
-> is not yet filled in, so no learning parameter is frozen and no result here
-> may be reported as a core-run finding.
+> **Read `docs/pilot_report.md`, `docs/full_run_report.md`, and
+> `docs/core_run_report.md` before touching policies or the miner.** The first
+> two are pilot-stage diagnostics. `docs/preregistration.md` then froze the
+> Stage 3 design at `N=8`, `min_expanded_operator_nodes=4`; run
+> `stage3-core-12s` is the current core evidence. Do not mix pilot and core
+> findings or retune the frozen design.
 >
 > `to-do.md` is the ordered plan being worked through; its Phase 0 is stale
 > (both items are done).
@@ -53,9 +52,10 @@ aud run --config configs/pilot.json --manifest benchmarks/manifest/benchmark_man
         --streams 1 --tasks 500 --run-id pilot-s0
 ```
 
-A 12-stream × 7-policy × 500-task run takes **172 s** and 1.4 GiB peak RSS
-(measured, run `phase5-full-12s`); pricing one library at `B=372542` is ~260 ms.
-§17's escalation ladder is not needed.
+The frozen `N=8` Stage 3 run took **290.1 s** and 2.79 GiB monitored peak RSS
+(run `stage3-core-12s`); its maximum library pricing time was 0.805 s. The older
+`N=3` pilot-stage run took 172 s and 1.4 GiB. §17's escalation ladder was not
+needed.
 
 ```bash
 cargo run --release -- mincost --help
@@ -147,8 +147,8 @@ src/
   stats.rs        DONE ✅  §13 statistical design: stream-level percentile
                            bootstrap, hierarchical regime×bin bootstrap, paired
                            contrasts, McNemar summaries, Spearman (§12.7), Holm
-  main.rs         PART ⬜  `aud <subcommand>` dispatcher; only `mincost` is wired,
-                           the rest are reserved names that exit non-zero
+  main.rs         PART ⬜  `aud <subcommand>` dispatcher; `mincost`, `leverage-gate`,
+                           `manifest`, and `run` are wired; four names remain reserved
 
 tests/
   python_parity.rs            frozen expected values captured from the Python reference
@@ -260,12 +260,11 @@ failure → `MineError`.
   that selected a library an earlier policy had already priced looks free.
   `pricing_cache_hits` sits beside it so that is visible. `selection_seconds`
   and the candidate counts are never shared.
-- **`runs/` does not exist here.** `benchmarks/base_complexity/` does: generated
-  by `aud mincost` at code commit `07aa212`, committed in `cf6f18a`, read-only
-  on disk, content hash `a9eb16cc…` asserted by
-  `tests/base_complexity_artifact.rs`. The files are never overwritten —
-  `write_base_complexity_artifacts` errors if they exist, so regenerating means
-  deliberately removing them first, and the hash must come back identical.
+- **`runs/` is gitignored.** This working tree has the validated local core
+  artifacts at `runs/stage3-core-12s/`; their hashes are recorded in
+  `docs/core_run_report.md`. `benchmarks/base_complexity/` is committed,
+  read-only, and content-hashed `a9eb16cc…`; artifact writers never overwrite
+  an existing output directory.
 - **Bins are chosen but not in the config schema.** `pool::SELECTED_COMPLEXITY_BINS`
   is `(12,13) / (14,15) / (16,17)`, decided at the §10.1 gate from
   `cargo run --release --example bin_survey`. It is the single source of truth
@@ -285,12 +284,11 @@ failure → `MineError`.
   separate pilot pools (72.5% FLAT middle-bin solve rate); see
   `docs/manual_leverage_gate.md`. All three configs now carry it —
   `core.json` and `robustness.json` had drifted to `100000` and were corrected.
-- **Config parameters are provisional, not frozen.** `N=3` and
-  `min_expanded_operator_nodes=4` come from the pilot, not the spec (which says
-  8 and 2). Each `description` records why, `schemas::tests` asserts them, and
-  `docs/preregistration.md` must freeze them before Stage 3. `num_tasks=500` is
-  the whole curriculum and is what the runner attempts; a value at or below 100
-  would run one regime and therefore no drift at all.
+- **The core parameters are frozen.** `configs/core.json` and
+  `docs/preregistration.md` fix `N=8`, `min_expanded_operator_nodes=4`,
+  `overmine_factor=1`, and the remaining learning/statistical choices. The
+  pilot config remains `N=3` because it reproduces the pilot setting; it is not
+  a core alternative. `num_tasks=500` is the whole curriculum.
 
 ## Reference docs
 
@@ -300,11 +298,12 @@ failure → `MineError`.
 | Module-level `//!` docs | The real design rationale. `mine.rs`, `enumerator.rs`, and `abstraction.rs` in particular explain *why*, not just what. Read them before changing those files. |
 | `docs/implementation_checklist.md` | The plan of record. Its numbered sections are what the spec and this file cross-reference — do not renumber. Ported to Rust; §2 (the Stitch spike) is retained only as history. |
 | `docs/experiment_contract.md` | The frozen conventions: truth-table encoding, operator interface, concept identity, operator order, pricing hash, seeds. Verified against the Rust code during the port and enforced by `tests/experiment_contract.rs`. |
-| `docs/preregistration.md` | Skeleton. Filled in at checklist §22.5, before the core run, never after. Do not fill it in early — the bins decision lives in code until then. |
+| `docs/preregistration.md` | Frozen Stage 3 contract, source commit `7637b1a`; written before the core run. |
 | `to-do.md` | The ordered implementation plan, phased and numbered. Phase 0 is stale: the CLI exists and the base tables are generated. |
 | `docs/pilot_report.md` | The Stage 3 pilot: feasibility, the compression-vs-leverage finding, and what must be frozen before the core run. |
-| `docs/full_run_report.md` | The 12-stream run. Supersedes the pilot's headline: four of five learned policies now beat FLAT, but the T collapse survived and is systematic, and stream 7 mined nothing at all. Pilot-stage, not Stage 3. |
-| `docs/stream7_blackout.md` | Diagnosis of the §4 stream-7 blackout (§5.3): corpus size × greedy rank × the size filter. Confirmed, sharpened, and reproducible via `cargo run --release --example blackout_probe`. |
+| `docs/full_run_report.md` | The pilot-stage 12-stream `N=3` run: four of five learned policies beat FLAT, but T collapsed and stream 7 mined nothing. Not Stage 3. |
+| `docs/core_run_report.md` | The preregistered, validated Stage 3 `N=8` result and primary task-metric contrasts. This is the current core evidence. |
+| `docs/stream7_blackout.md` | Diagnosis of the pilot §4 stream-7 blackout (§5.3): corpus size × greedy rank × the size filter. Confirmed and reproducible via `blackout_probe`. |
 | `README.md` | Project-level introduction — the question, the design, the policies. |
 
 The Python-era `docs/specification.md` was **not** ported: `Abstraction Under
