@@ -135,11 +135,8 @@ moves, the pool is still curriculum-generated so its per-regime target sets and
 
 ## Not run, and why
 
-- **§30.6 five-input replication — not feasible as a robustness arm.** The
-  domain is `u16` throughout: `semantics.rs` defines the universe as the 65,536
-  functions on four inputs and the frozen truth-table convention packs exactly
-  16 assignment bits. `ExperimentConfig` validates `num_inputs` in `1..=5`, but
-  nothing downstream honours a value other than 4, and the committed
-  base-complexity tables enumerate the 4-input universe. A five-input
-  replication is a domain port plus a new exact-complexity artifact, not a
-  config sweep. §30.6 and `to-do.md` both mark it optional.
+- **§30.6 five-input replication — implemented as a separate extension, not an
+  arm.** `aud five-input` has independent `u32` semantics, sparse target price
+  ledgers, pilot-selected bins, and inspection-gated manifests. It runs only
+  `WINDOW-C` versus `FLAT`; see `docs/five_input_extension.md`. Its artifacts
+  and statistics are never paired with the frozen four-input core.

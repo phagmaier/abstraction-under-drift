@@ -7,6 +7,7 @@ pub mod benchmark;
 pub mod enumerator;
 pub mod errors;
 pub mod figures;
+pub mod five_input;
 pub mod leverage;
 pub mod metrics;
 pub mod mincost;

@@ -304,6 +304,132 @@ pub fn evaluate_truth_table(
     }
 }
 
+/// Evaluate `node` in the five-input extension domain.
+///
+/// This is intentionally separate from [`evaluate_truth_table`]: its `u16`
+/// return type and four-input conventions are frozen into the Stage 3 artifact
+/// contracts. The extension has 32 assignments, with `x0` as the most
+/// significant input bit and `x4` as the least significant bit.
+pub fn evaluate_truth_table_5(
+    node: &Node,
+    library: &Library,
+    params: &[u32],
+) -> Result<u32, AstError> {
+    match node {
+        Node::Variable { index } => five_input_variable(*index),
+        Node::Parameter { index } => {
+            params
+                .get(*index as usize)
+                .copied()
+                .ok_or(AstError::ParameterOutOfRange {
+                    index: *index,
+                    arity: params.len() as u32,
+                })
+        }
+        Node::PrimitiveCall { operator, children } => {
+            let args = children
+                .iter()
+                .map(|child| evaluate_truth_table_5(child, library, params))
+                .collect::<Result<Vec<_>, _>>()?;
+            match operator {
+                PrimitiveOperator::Not => Ok(!args[0]),
+                PrimitiveOperator::And => Ok(args[0] & args[1]),
+                PrimitiveOperator::Or => Ok(args[0] | args[1]),
+            }
+        }
+        Node::AbstractionCall {
+            concept_id,
+            children,
+        } => {
+            let abstraction = lookup(library, concept_id)?;
+            let args = children
+                .iter()
+                .map(|child| evaluate_truth_table_5(child, library, params))
+                .collect::<Result<Vec<_>, _>>()?;
+            evaluate_truth_table_5(&abstraction.body, library, &args)
+        }
+    }
+}
+
+/// Validate a program in the five-input extension without changing the frozen
+/// four-input validator used by all existing artifacts.
+pub fn validate_node_5(node: &Node, library: &Library, arity: Option<u32>) -> Result<(), AstError> {
+    for n in node.iter() {
+        match n {
+            Node::Variable { index } if *index >= 5 => {
+                return Err(AstError::Index(IndexError::out_of_bounds(
+                    "variable index",
+                    *index,
+                    4,
+                )));
+            }
+            Node::Variable { .. } => {}
+            Node::Parameter { index } => {
+                let Some(arity) = arity else {
+                    return Err(AstError::ParameterInBaseProgram);
+                };
+                if *index >= arity {
+                    return Err(AstError::ParameterOutOfRange {
+                        index: *index,
+                        arity,
+                    });
+                }
+            }
+            Node::PrimitiveCall { operator, children } => {
+                if children.len() as u32 != operator.arity() {
+                    return Err(AstError::Operator(
+                        crate::errors::OperatorError::ArgCountMismatch {
+                            operator: operator.display_name().to_owned(),
+                            expected: operator.arity(),
+                            got: children.len(),
+                        },
+                    ));
+                }
+            }
+            Node::AbstractionCall {
+                concept_id,
+                children,
+            } => {
+                let expected = lookup(library, concept_id)?.arity;
+                if children.len() as u32 != expected {
+                    return Err(AstError::AbstractionArityMismatch {
+                        concept_id: concept_id.clone(),
+                        expected,
+                        got: children.len(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Construct five-input provenance for the extension-only policy pipeline.
+///
+/// The ordinary constructor deliberately retains the frozen four-input
+/// validation rule. Keeping this separate prevents an `x4` program from ever
+/// entering a Stage 3 policy history by accident.
+pub fn validate_base_program_5(node: &Node, library: &Library) -> Result<(), AstError> {
+    validate_node_5(node, library, None)
+}
+
+fn five_input_variable(index: u32) -> Result<u32, AstError> {
+    if index >= 5 {
+        return Err(AstError::Index(IndexError::out_of_bounds(
+            "variable index",
+            index,
+            4,
+        )));
+    }
+    let mut table = 0u32;
+    for assignment in 0..32 {
+        if (assignment >> (4 - index)) & 1 == 1 {
+            table |= 1 << assignment;
+        }
+    }
+    Ok(table)
+}
+
 /// Evaluate `node` on a single input `assignment` to a `0`/`1` bit.
 pub fn evaluate_scalar(
     node: &Node,

@@ -93,6 +93,18 @@ impl TaskSolutionProvenance {
             expanded_solution,
         })
     }
+
+    /// Extension-only five-input counterpart of [`Self::from_expanded`].
+    ///
+    /// It is intentionally an explicit constructor rather than widening the
+    /// frozen four-input validation path used by the core runner.
+    pub fn from_expanded_5(task_index: usize, expanded_solution: Node) -> Result<Self, AstError> {
+        crate::ast::validate_base_program_5(&expanded_solution, &Library::new())?;
+        Ok(Self {
+            task_index,
+            expanded_solution,
+        })
+    }
 }
 
 /// The reason a mined candidate failed one of the policy-level §9.3 checks.

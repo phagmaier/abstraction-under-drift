@@ -1009,7 +1009,9 @@ impl ExperimentConfig {
     /// Check every documented field bound.
     pub fn validate(&self) -> Result<(), SchemaError> {
         check_range("num_tasks", self.num_tasks, 1, None)?;
-        check_range("num_inputs", self.num_inputs, 1, Some(5))?;
+        // The frozen runner, manifests, and dense price tables are exactly
+        // four-input artifacts. Five inputs have a separate extension schema.
+        check_range("num_inputs", self.num_inputs, 4, Some(4))?;
         check_range("max_program_depth", self.max_program_depth, 1, None)?;
         check_range("max_program_size", self.max_program_size, 1, None)?;
         self.candidate_filter.validate()?;
@@ -1395,7 +1397,7 @@ mod tests {
     fn experiment_config_bounds_are_enforced() {
         assert!(ExperimentConfig::default().validate().is_ok());
         let bad = ExperimentConfig {
-            num_inputs: 6,
+            num_inputs: 5,
             ..Default::default()
         };
         assert!(matches!(
@@ -1558,7 +1560,7 @@ mod tests {
             description: "every field set to something other than its default".to_owned(),
             random_seed: 7,
             num_tasks: 500,
-            num_inputs: 5,
+            num_inputs: 4,
             policies: vec![Policy::Flat, Policy::ReplayC],
             candidate_filter: CandidateFilterConfig {
                 min_distinct_task_solutions: 4,

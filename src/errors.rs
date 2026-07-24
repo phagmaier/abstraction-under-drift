@@ -430,6 +430,16 @@ pub enum MineError {
         rewritten: u16,
     },
 
+    #[error(
+        "five-input rewritten program {index} is not semantically equivalent: \
+         original {original:#010X}, rewritten {rewritten:#010X}"
+    )]
+    FiveInputNotEquivalent {
+        index: usize,
+        original: u32,
+        rewritten: u32,
+    },
+
     #[error("rewritten program {index} does not expand back to the original AST")]
     RewriteNotFaithful { index: usize },
 

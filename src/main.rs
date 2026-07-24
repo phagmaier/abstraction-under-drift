@@ -35,6 +35,7 @@ Subcommands:
   leverage-gate  Run the manual leverage/debt stop-go gate
   manifest       Generate a task pool and freeze a benchmark manifest
   run            Run a continual-learning experiment
+  five-input     Run the separately versioned §30.6 sparse-ledger extension
   taskgen        Generate structured task streams (not yet implemented)
   price          Price tasks under a search library (not yet implemented)
   mine           Mine abstractions from solved programs (not yet implemented)
@@ -113,6 +114,7 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
         "leverage-gate" => run_leverage_gate(remaining),
         "manifest" => run_manifest(remaining),
         "run" => run_experiment_cli(remaining),
+        "five-input" => run_five_input(remaining),
         "analyze" => run_analyze(remaining),
         command if FUTURE_SUBCOMMANDS.contains(&command) => {
             eprintln!("aud {command}: not yet implemented");
@@ -122,6 +124,20 @@ fn dispatch(arguments: Vec<String>) -> ExitCode {
             eprintln!("aud: unknown subcommand: {command}");
             print_usage_to_stderr();
             ExitCode::from(2)
+        }
+    }
+}
+
+/// `aud five-input` never enters the frozen four-input artifact pipeline.
+fn run_five_input(arguments: &[String]) -> ExitCode {
+    match aud::five_input::cli(arguments) {
+        Ok(message) => {
+            println!("{message}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("aud five-input: {message}");
+            ExitCode::FAILURE
         }
     }
 }

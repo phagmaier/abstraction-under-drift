@@ -2751,23 +2751,22 @@ Change one at a time:
       monotonically as `R` grows toward `W`. **Contrast 2 is not robust.**
 
 
-## 30.6 Optional five-input headline replication ☐ NOT FEASIBLE AS A SWEEP
+## 30.6 Optional five-input headline replication ☑ EXTENSION IMPLEMENTED
 
-Confirmed during Stage 4: the domain is `u16` end to end. `semantics.rs` defines
-the universe as the 65,536 four-input functions and the frozen truth-table
-convention packs exactly 16 assignment bits; the committed base-complexity
-artifact enumerates that universe. `ExperimentConfig` validates `num_inputs` in
-`1..=5`, but nothing downstream honours a value other than 4, so a five-input
-config would run the four-input experiment under a misleading config hash. This
-is a domain port plus a new exact-complexity artifact, not a robustness arm.
+The frozen four-input domain remains `u16` end to end. The executable extension
+is deliberately separate (`src/five_input.rs` and
+`docs/five_input_extension.md`): it uses `u32` semantics and target-specific
+sparse exact ledgers rather than a fictional `2^32` base-complexity artifact.
+`ExperimentConfig` now accepts exactly four inputs, preventing the old
+misleading five-input config sweep.
 
 Only after core and higher-priority robustness work:
 
-- [ ] Define exact five-input semantics.
-- [ ] Reassess feasibility of exact complexity.
-- [ ] Restrict to one or two headline contrasts.
-- [ ] Do not automatically reproduce the full core matrix.
-- [ ] Treat results as an extension, not a replacement.
+- [x] Define exact five-input semantics.
+- [x] Use a target-specific sparse exact price ledger.
+- [x] Restrict to `WINDOW-C` versus `FLAT`.
+- [x] Require separate pilot-selected bins and a manifest inspection gate.
+- [x] Treat results as an extension, not a replacement.
 
 
 ---

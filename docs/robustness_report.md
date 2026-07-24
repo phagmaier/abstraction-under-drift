@@ -23,7 +23,8 @@ added after a recorded human sign-off (§9). Two histories on this file:
   the wrong handcrafted library. It now reads the manifest's order (§9); the fix
   is a no-op for every curriculum manifest, so no earlier run moves.
 
-Only one of §30's six items — five-input replication — still cannot be run (§10).
+The five-input item is now an independently executable extension (§10), not a
+Stage 4 arm or a replacement for these four-input results.
 Nothing here replaces the primary result; where an arm reverses a core conclusion
 it is reported as a robustness finding beside `docs/core_result.md` §8.1, not as a
 correction to it.
@@ -399,16 +400,14 @@ contribution to the codebase.
 
 ---
 
-## 10. Not run
+## 10. Five-input Extension
 
-- **§30.6 five-input replication — not feasible as a robustness arm.** The
-  domain is `u16` throughout; `semantics.rs` defines the universe as the 65,536
-  four-input functions and the frozen truth-table convention packs exactly 16
-  assignment bits. `ExperimentConfig` validates `num_inputs` in `1..=5`, but
-  nothing downstream honours any value but 4, and the committed base-complexity
-  artifact enumerates the 4-input universe. This is a domain port plus a new
-  exact-complexity artifact. Both §30.6 and `to-do.md` mark it optional. It is
-  the only one of §30's six items still unrun.
+§30.6 is no longer an invalid config sweep. The independent
+`five-input-sparse-ledger-v1` pipeline is implemented after this report's Stage
+4 runs: it has `u32` semantics, sparse exact target ledgers, separate pilot
+bins, inspection-gated manifests, and only the approved `WINDOW-C` versus
+`FLAT` comparison. It has not produced a result yet and does not alter this
+four-input robustness report. See `docs/five_input_extension.md`.
 
 ---
 

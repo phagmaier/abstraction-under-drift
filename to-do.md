@@ -532,7 +532,8 @@ added after a human sign-off. Results in `docs/robustness_report.md`. Zero
 failures and zero mining blackouts in every arm. The `T` collapse is robust to
 `N`/`K`/`W`/`R` and to the regime swap (40 of 40 cells) but softens under λ and
 dissolves at λ = 1; contrasts 1/4/5 robust; contrast 2 **not** robust. Only
-five-input (§30.6, a domain port) remains unrunnable of §30's six items.
+       five-input (§30.6) is now a separately versioned sparse-ledger extension;
+       it remains unrun pending its own pilot bin decision and inspection gate.
 
 - [x] `N=16` — run `stage4-n16`. `HISTORY-C` becomes the best learned policy
       (58.33% → 60.28%); core conclusions survive. **Caveat recorded before the
@@ -578,11 +579,13 @@ five-input (§30.6, a domain port) remains unrunnable of §30's six items.
       running (one halving, one doubling each). `W=50` nearly matches `K=10`;
       **`R=100` makes `REPLAY-C` the best learned policy and collapses contrast
       2's penalty to +289,723, interval including zero.**
-- [ ] Optional five-input replication of the headline contrast only. **NOT
-      FEASIBLE as a config sweep** — the domain is `u16`/4-input throughout
-      (`semantics.rs`, the committed base-complexity artifact).
-      `ExperimentConfig` validates `num_inputs` in `1..=5` but nothing
-      downstream honours a value other than 4. This is a domain port.
+- [x] Optional five-input headline extension pipeline. **IMPLEMENTED, NOT
+       YET RUN** — `aud five-input` has independent `u32` semantics and a
+       target-specific sparse exact ledger rather than misusing the frozen
+       four-input `u16` artifact. It permits only `WINDOW-C` versus `FLAT`,
+       requires pilot-observed bins and a separate manifest inspection record,
+       and never enters the primary-run analysis. See
+       `docs/five_input_extension.md`.
 
 ---
 

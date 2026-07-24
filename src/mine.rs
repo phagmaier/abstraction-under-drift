@@ -67,9 +67,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::abstraction::{AbstractionLibrary, SearchLibrary};
 use crate::ast::{
     Abstraction, Library, MAX_ABSTRACTION_ARITY, MIN_ABSTRACTION_ARITY, Node, abstraction_weight,
-    abstraction_weights, evaluate_truth_table, expand, language_cost, language_cost_weighted,
-    learned_operator_lambda, operator_truth_table, to_normalized_text, validate_abstraction,
-    validate_node,
+    abstraction_weights, evaluate_truth_table, evaluate_truth_table_5, expand, language_cost,
+    language_cost_weighted, learned_operator_lambda, operator_truth_table, to_normalized_text,
+    validate_abstraction, validate_node, validate_node_5,
 };
 use crate::errors::{AstError, MineError};
 use crate::operators::{
@@ -707,17 +707,32 @@ fn semantic_key(arity: u32, truth_table: u8) -> (u32, u8) {
 ///
 /// Every rewrite is verified to expand back to the program it replaced, so a
 /// returned [`MiningResult`] is semantically airtight by construction.
-pub fn mine_with_seed(
+pub fn mine_with_seed_in_domain(
     corpus: &[Node],
     seed: &AbstractionLibrary,
     config: &MineConfig,
+    num_inputs: u32,
 ) -> Result<MiningResult, MineError> {
+    if num_inputs != 4 && num_inputs != 5 {
+        return Err(MineError::InvalidCorpusProgram {
+            index: 0,
+            source: AstError::Index(crate::errors::IndexError::out_of_bounds(
+                "number of inputs",
+                num_inputs,
+                5,
+            )),
+        });
+    }
     config.validate()?;
 
     let mut library = seed.clone();
     for (index, program) in corpus.iter().enumerate() {
-        validate_node(program, &library, None)
-            .map_err(|source| MineError::InvalidCorpusProgram { index, source })?;
+        (if num_inputs == 4 {
+            validate_node(program, &library, None)
+        } else {
+            validate_node_5(program, &library, None)
+        })
+        .map_err(|source| MineError::InvalidCorpusProgram { index, source })?;
     }
 
     let original_cost = corpus_cost_weighted(
@@ -855,7 +870,11 @@ pub fn mine_with_seed(
     // The rewrites are only worth anything if they preserved every program.
     // The originals resolve against `seed`, not the mined library: when mining
     // on top of an existing library the corpus already contains learned calls.
-    assert_semantic_equivalence(corpus, seed, &current, &library)?;
+    if num_inputs == 4 {
+        assert_semantic_equivalence(corpus, seed, &current, &library)?;
+    } else {
+        assert_semantic_equivalence_5(corpus, seed, &current, &library)?;
+    }
 
     let final_cost = corpus_cost_weighted(
         &current,
@@ -874,11 +893,50 @@ pub fn mine_with_seed(
     })
 }
 
+/// Learn abstractions in the frozen four-input domain.
+pub fn mine_with_seed(
+    corpus: &[Node],
+    seed: &AbstractionLibrary,
+    config: &MineConfig,
+) -> Result<MiningResult, MineError> {
+    mine_with_seed_in_domain(corpus, seed, config, 4)
+}
+
 /// Learn abstractions from `corpus` starting from an empty library.
 ///
 /// The direct replacement for the spike's `stitch_adapter.mine`.
 pub fn mine(corpus: &[Node], config: &MineConfig) -> Result<MiningResult, MineError> {
     mine_with_seed(corpus, &AbstractionLibrary::new(), config)
+}
+
+/// Five-input counterpart of [`assert_semantic_equivalence`].
+pub fn assert_semantic_equivalence_5(
+    originals: &[Node],
+    original_library: &Library,
+    rewritten: &[Node],
+    rewritten_library: &Library,
+) -> Result<(), MineError> {
+    if originals.len() != rewritten.len() {
+        return Err(MineError::CorpusSizeMismatch {
+            originals: originals.len(),
+            rewritten: rewritten.len(),
+        });
+    }
+    for (index, (original, rewrite)) in originals.iter().zip(rewritten).enumerate() {
+        let original_tt = evaluate_truth_table_5(original, original_library, &[])?;
+        let rewritten_tt = evaluate_truth_table_5(rewrite, rewritten_library, &[])?;
+        if original_tt != rewritten_tt {
+            return Err(MineError::FiveInputNotEquivalent {
+                index,
+                original: original_tt,
+                rewritten: rewritten_tt,
+            });
+        }
+        if expand(rewrite, rewritten_library)? != expand(original, original_library)? {
+            return Err(MineError::RewriteNotFaithful { index });
+        }
+    }
+    Ok(())
 }
 
 /// `after / before`, with an empty corpus reported as no compression.
