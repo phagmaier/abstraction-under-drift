@@ -522,7 +522,7 @@ reversed (contrast 2, replay in P′; contrast 5, ρ = −0.300), one null (3-S)
 
 ---
 
-## Phase 7 ◐ Robustness (§16 Stage 4)
+## Phase 7 ☑ Robustness (§16 Stage 4)
 
 One factor at a time around the frozen primary config. **No Cartesian product.**
 
@@ -531,9 +531,12 @@ three λ once-void-now-wired, `K`×2, `W`×2, `R`×2) plus the §30.3 regime-ord
 added after a human sign-off. Results in `docs/robustness_report.md`. Zero
 failures and zero mining blackouts in every arm. The `T` collapse is robust to
 `N`/`K`/`W`/`R` and to the regime swap (40 of 40 cells) but softens under λ and
-dissolves at λ = 1; contrasts 1/4/5 robust; contrast 2 **not** robust. Only
-       five-input (§30.6) is now a separately versioned sparse-ledger extension;
-       it remains unrun pending its own pilot bin decision and inspection gate.
+dissolves at λ = 1; contrasts 1/4/5 robust; contrast 2 **not** robust.
+       Five-input (§30.6) is a separately versioned sparse-ledger extension and
+       is **done**: it ran its own pilot bin decision, cleared a human inspection
+       gate (recorded human sign-off 2026-07-23), and ran `WINDOW-C` vs `FLAT`;
+       it is reported on its own in `docs/five_input_extension_result.md` and
+       never enters the four-input analysis.
 
 - [x] `N=16` — run `stage4-n16`. `HISTORY-C` becomes the best learned policy
       (58.33% → 60.28%); core conclusions survive. **Caveat recorded before the
@@ -598,9 +601,13 @@ Only after the core result is written.
       calls recorded as meta-cost. Never use future tasks or regime labels.
       Do **not** implement the unrestricted `N × candidates × checkpoints` greedy
       scheme unless pricing is demonstrably fast enough.
-- [ ] Reproducibility bundle (§18.5): source, pinned deps, frozen configs and
+- [x] Reproducibility bundle (§18.5): source, pinned deps, frozen configs and
       manifests, enumeration contract, seeds, hashes, result tables, figure
-      scripts, preregistration.
+      scripts, preregistration. **Done** — manifest and regeneration procedure in
+      `docs/reproducibility_bundle.md`; assemble with `scripts/make_repro_bundle.sh`
+      (bundles the git-tracked frozen inputs + a SHA256SUMS; the large
+      deterministic `runs/` and core manifest are excluded and rebuilt from the
+      recorded hashes/commands).
 
 ---
 

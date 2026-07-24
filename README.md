@@ -41,16 +41,22 @@ seed, byte-identical output.
 ## Status
 
 The exact machinery, task generation, benchmark manifests, all seven policies,
-the continual runner, and the §12 metrics are done and green. Statistics
-(`stats.rs` — stream-level bootstrap intervals) is the one module still to
-write, and until it exists every reported difference is a point estimate with
-no interval attached.
+the continual runner, the §12 metrics, and the §13 statistics (`stats.rs` —
+stream-level bootstrap intervals) are done and green, so every reported
+difference carries a stream-resampled interval.
 
-The experiment has been run end to end at the §13.1 replication minimum —
-12 streams × 7 policies × 500 tasks in 172 s — but that run is **pilot-stage**,
-not the preregistered core run: `docs/preregistration.md` is still a skeleton,
-so no learning parameter is frozen. See `docs/full_run_report.md` for what it
-found, including a systematic failure to learn the threshold regime's motif.
+The experiment is complete through Stage 4. `docs/preregistration.md` froze the
+Stage 3 design (source commit `7637b1a`) before any final result was seen; the
+preregistered core run `stage3-core-12s` (12 streams × 7 policies × 500 tasks)
+is validated in `docs/core_run_report.md` and interpreted in
+`docs/core_result.md` — four of five preregistered contrasts supported, two
+reversed, one null, with every learned policy losing to FLAT in the threshold
+regime while ORACLE gains there. Stage 4 robustness (`docs/robustness_report.md`)
+ran eleven valid arms, zero failures; the five-input work is a separate
+`u32` extension with its own human-inspected manifest
+(`docs/five_input_extension_result.md`). The pilot-stage diagnostics that came
+first are preserved as frozen history in `docs/full_run_report.md` and
+`docs/pilot_report.md`.
 
 ```bash
 cargo test              # unit + conformance suites
@@ -87,7 +93,7 @@ tests/
 docs/
   implementation_checklist.md   the plan of record; the spec cross-references its numbering
   experiment_contract.md        frozen conventions — change these and regenerate everything
-  preregistration.md            skeleton; filled in before the core run
+  preregistration.md            frozen Stage 3 contract (source commit 7637b1a)
 ```
 
 `Abstraction Under Drift.md` is the full specification.

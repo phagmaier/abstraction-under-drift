@@ -2656,51 +2656,64 @@ Run `stage4-n16`. See `docs/robustness_report.md` §6.
       its active set stays unbounded, so the arm asks two questions at once.
 
 
-## 30.2 Macro cost sensitivity ☐ BLOCKED
+## 30.2 Macro cost sensitivity ☑
 
-**Not runnable: `cost_model_lambda` is not wired into the search machine.**
-`ast::abstraction_weight` implements the spec formula and is unit-tested, but has
-no callers ("Not activated in the initial core run"); every `SearchLibrary` is
-built through `ast::learned_operator`, which hardcodes `weight = 1`. All three
-arms came out byte-identical to core in all seven conditions, verified not to be
-an invocation error. See `docs/robustness_report.md` §8.
+**RESOLVED — λ is now wired as a single cost model; the three arms are rerun.**
+See `docs/robustness_report.md` §8. History preserved: the first pass was void
+because `cost_model_lambda` was not wired into the search machine —
+`ast::abstraction_weight` implemented the spec formula and was unit-tested, but
+had no callers, so every `SearchLibrary` was built through `ast::learned_operator`
+with `weight = 1` and all three arms came out byte-identical to core in all seven
+conditions (verified not to be an invocation error; void runs preserved under
+`runs/stage4-lambda*-void-prewiring/`). λ now reaches the greedy-MDL objective
+and every priced library via `ast::learned_operator_lambda`, and λ = 0 reproduces
+`stage3-core-12s` byte-for-byte as the regression that certifies the wiring.
 
 Run:
 
-- [ ] `lambda = 0.25`  (arm void: `runs/stage4-lambda025`)
-- [ ] `lambda = 0.5`   (arm void: `runs/stage4-lambda050`)
-- [ ] `lambda = 1.0`   (arm void: `runs/stage4-lambda100`)
+- [x] `lambda = 0.25`  (`runs/stage4-lambda025`)
+- [x] `lambda = 0.5`   (`runs/stage4-lambda050`)
+- [x] `lambda = 1.0`   (`runs/stage4-lambda100`)
 
 
 For each:
 
-- [ ] Recompute abstraction search weights. **This is the missing step** — it
-      requires threading lambda to six `SearchLibrary` construction sites
-      (`policies.rs` x3, `mine.rs`, `leverage.rs`, `analysis.rs`).
-- [ ] Reprice relevant libraries. Note that because the miner scores candidates
-      with `language_cost`, changing operator weights changes *what is mined*,
-      not only what search costs.
-- [ ] Rerun headline comparisons.
-- [ ] Explain that `lambda = 1` does not necessarily make macro representation
-      identical to full tree expansion.
-- [ ] Validation available for free: at `lambda = 0` the formula reduces to the
-      current constant weight, so the core run must reproduce exactly.
+- [x] Recompute abstraction search weights. Lambda is threaded to the
+      `SearchLibrary` construction sites via `ast::learned_operator_lambda`
+      (`policies.rs`, `mine.rs`, `leverage.rs`, `analysis.rs`).
+- [x] Reprice relevant libraries. Because the miner scores candidates with the
+      λ-weighted `language_cost`, changing operator weights changes *what is
+      mined*, not only what search costs.
+- [x] Rerun headline comparisons — pricing macros less generously makes the
+      learners better (best-vs-FLAT +3.53 pp → +13.57 pp at λ = 1) while ORACLE
+      degrades; the `T` collapse dissolves by λ = 1.
+- [x] Explain that `lambda = 1` does not necessarily make macro representation
+      identical to full tree expansion (report §8).
+- [x] Validation confirmed: at `lambda = 0` the formula reduces to the constant
+      weight, and a full 12-stream λ = 0 rerun matched all 42,000 core rows.
 
 
-## 30.3 Alternative regime orders ☐ BLOCKED
+## 30.3 Alternative regime orders ☑
 
-**Needs a code change and a human decision.** `taskgen::Regime::ALL` is a
-hardcoded `const` array in curriculum order that `pool.rs` and `benchmark.rs`
-both iterate; changing it requires a new frozen benchmark manifest, and
-`aud manifest` will not freeze one without a recorded human inspection of the
-pool audit (`--inspected-by WHO --note TEXT`). That gate cannot be
-self-certified by an agent.
+**RESOLVED — code change made and one arm run behind a recorded human gate.**
+`BenchmarkConfig::regime_order` makes the curriculum order configurable
+(`aud manifest --regime-order`; omitted from the hash at the default, so the
+frozen core manifest and every other arm stay byte-unchanged). The `P,T,S,P′,MIX`
+arm (S/T swapped) was frozen with `--inspected-by`/`--note` after the pool audit
+— identical to the core pool (`06bf7931…`) — was reviewed by a human, and run as
+`stage4-regime-tswap`. See `docs/robustness_report.md` §9. It exposed and fixed a
+latent defect: `ORACLE` hardcoded the curriculum schedule and now reads the
+manifest order (`PolicyContext::regime_schedule`), a no-op for curriculum manifests.
 
-- [ ] Preregister several alternative orders.
-- [ ] Preserve a returning regime.
-- [ ] Preserve MIX as the final regime.
-- [ ] Keep streams separate from the main estimate.
-- [ ] Examine order sensitivity rather than averaging everything together.
+- [x] Preregister several alternative orders. (One S/T-swap arm declared in
+      `docs/robustness_plan.md`; the others remain optional future arms.)
+- [x] Preserve a returning regime. (P′ returns to P as in core.)
+- [x] Preserve MIX as the final regime.
+- [x] Keep streams separate from the main estimate. (Reported beside core §8.1,
+      never merged into it.)
+- [x] Examine order sensitivity rather than averaging everything together —
+      every core conclusion survives the swap (contrasts 1/3-T/4 robust, 3-S
+      null, 2 significant, ρ = −0.255, T collapse 5/5).
 
 
 ## 30.4 Checkpoint sensitivity ☑
@@ -2980,10 +2993,13 @@ Use this section as the high-level progress tracker.
     - [ ] library dynamics;
     - [ ] statistics.
 - [x] **16. Write core result** — `docs/core_result.md`
-- [◐] **17. Robustness** — `docs/robustness_report.md`; §30.1/30.4/30.5 done,
-      §30.2 blocked on unwired lambda, §30.3 blocked on a human manifest gate,
-      §30.6 not feasible as a sweep
-- [ ] **18. Optional extensions**
+- [x] **17. Robustness** — `docs/robustness_report.md`; eleven valid arms.
+      §30.1/30.4/30.5 done; §30.2 (λ) now wired and rerun; §30.3 (regime order)
+      run behind a recorded human gate; §30.6 (five inputs) done as a separate
+      `u32` extension, not a sweep — `docs/five_input_extension_result.md`.
+- [◐] **18. Optional extensions** — reproducibility bundle assembled
+      (`docs/reproducibility_bundle.md`); REPLAY-L (§16 Stage 6) remains optional
+      future research.
 
 
 ---

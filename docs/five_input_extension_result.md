@@ -30,8 +30,10 @@ uses the selected bins, pilot hash, seed `30060602`, and budget `100000`.
 - Every stream has 100 distinct targets and task indices.
 - Bin allocation is 408 targets in `3-4` and 396 each in `5-6` and `7-8`.
 - `five_input_audit.json` records the inspection note and the hidden generator
-  programs; the recorded inspector is `OpenCode` and the note explicitly marks
-  the review as automated.
+  programs. The documented human inspection gate is satisfied: the recorded
+  inspector is the human reviewer, signed off on 2026-07-23, and the note states
+  that this human review follows and supersedes the earlier automated OpenCode
+  pass made during construction.
 
 ## Paired Result
 

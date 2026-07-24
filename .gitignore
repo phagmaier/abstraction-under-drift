@@ -1,6 +1,9 @@
 /target
 rewrite.md
 
+# Reproducibility bundle output: regenerate with scripts/make_repro_bundle.sh
+/dist
+
 # Run outputs: regenerate with `aud run`; too large and too numerous to track.
 /runs
 
