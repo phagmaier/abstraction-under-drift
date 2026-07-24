@@ -54,6 +54,15 @@ pub struct BenchmarkConfig {
     pub tasks_per_regime: usize,
     /// Attempted-task checkpoint interval; the primary design fixes this at 25.
     pub checkpoint_size: usize,
+    /// Order the regime blocks are laid out in each stream (§30.3).  The default
+    /// is the curriculum order [`Regime::ALL`].  This reorders *only* the block
+    /// layout — the pool is still generated in curriculum order (so its
+    /// per-regime target sets, and `P'`'s disjointness from `P`, are unchanged),
+    /// and each regime's tasks are drawn by an identity-keyed RNG, so an
+    /// alternative order relocates the *same* blocks rather than resampling them.
+    /// A non-curriculum order is a preregistered robustness arm, reported
+    /// separately and never merged into the main estimate.
+    pub regime_order: [Regime; 5],
 }
 
 impl Default for BenchmarkConfig {
@@ -62,6 +71,7 @@ impl Default for BenchmarkConfig {
             stream_count: MIN_MAIN_STREAMS,
             tasks_per_regime: TASKS_PER_REGIME,
             checkpoint_size: CHECKPOINT_SIZE,
+            regime_order: Regime::ALL,
         }
     }
 }
@@ -83,21 +93,66 @@ impl BenchmarkConfig {
                 message: format!("checkpoint_size is frozen at {CHECKPOINT_SIZE}"),
             });
         }
+        // The order must be a permutation of the five regimes, and `P` must
+        // precede `P'` — `PReturn` is *the return of* `P`, so a layout that put
+        // the return first would make its "unseen after a gap" meaning false.
+        let mut seen = BTreeSet::new();
+        for regime in self.regime_order {
+            if !seen.insert(regime) {
+                return Err(BenchmarkError::InvalidConfig {
+                    message: format!("regime_order repeats {}", regime.label()),
+                });
+            }
+        }
+        if seen.len() != Regime::ALL.len() {
+            return Err(BenchmarkError::InvalidConfig {
+                message: "regime_order must contain every regime exactly once".to_owned(),
+            });
+        }
+        let position = |target: Regime| {
+            self.regime_order
+                .iter()
+                .position(|&r| r == target)
+                .expect("permutation contains every regime")
+        };
+        if position(Regime::P) >= position(Regime::PReturn) {
+            return Err(BenchmarkError::InvalidConfig {
+                message: "regime_order must place P before its return P'".to_owned(),
+            });
+        }
         Ok(())
     }
 
     fn to_config_value(self) -> ConfigValue {
-        ConfigValue::map([
+        let mut fields = vec![
             (
-                "checkpoint_size",
+                "checkpoint_size".to_owned(),
                 ConfigValue::Int(self.checkpoint_size as i64),
             ),
-            ("stream_count", ConfigValue::Int(self.stream_count as i64)),
             (
-                "tasks_per_regime",
+                "stream_count".to_owned(),
+                ConfigValue::Int(self.stream_count as i64),
+            ),
+            (
+                "tasks_per_regime".to_owned(),
                 ConfigValue::Int(self.tasks_per_regime as i64),
             ),
-        ])
+        ];
+        // Omitted for the curriculum order so that every pre-§30.3 manifest — the
+        // frozen core manifest included — hashes exactly as before; present only
+        // for an alternative-order arm, which is what makes its hash distinct.
+        if self.regime_order != Regime::ALL {
+            fields.push((
+                "regime_order".to_owned(),
+                ConfigValue::List(
+                    self.regime_order
+                        .iter()
+                        .map(|regime| ConfigValue::str(regime.label()))
+                        .collect(),
+                ),
+            ));
+        }
+        ConfigValue::map(fields)
     }
 }
 
@@ -383,7 +438,7 @@ impl BenchmarkManifest {
             }
             let mut targets = BTreeSet::new();
             let mut block_histograms = Vec::new();
-            for (block, regime) in Regime::ALL.into_iter().enumerate() {
+            for (block, regime) in self.config.regime_order.into_iter().enumerate() {
                 let start = block * self.config.tasks_per_regime;
                 let rows = &stream.tasks[start..start + self.config.tasks_per_regime];
                 let mut histogram = BTreeMap::new();
@@ -549,7 +604,8 @@ impl BenchmarkBundle {
         let mut hidden_programs =
             Vec::with_capacity(config.stream_count * Regime::ALL.len() * config.tasks_per_regime);
         for stream_id in 0..config.stream_count as u32 {
-            let (stream, mut audit) = sample_stream(master_seed, pool, stream_id, &plan)?;
+            let (stream, mut audit) =
+                sample_stream(master_seed, pool, stream_id, &plan, &config.regime_order)?;
             hidden_programs.append(&mut audit);
             streams.push(stream);
         }
@@ -756,10 +812,13 @@ fn sample_stream(
     pool: &TaskPool,
     stream_id: u32,
     plan: &BTreeMap<u32, usize>,
+    order: &[Regime],
 ) -> Result<(StreamManifest, Vec<HiddenProgramAuditRecord>), BenchmarkError> {
-    let mut tasks = Vec::with_capacity(plan.values().sum::<usize>() * Regime::ALL.len());
+    let mut tasks = Vec::with_capacity(plan.values().sum::<usize>() * order.len());
     let mut audit = Vec::with_capacity(tasks.capacity());
-    for regime in Regime::ALL {
+    // The block layout follows `order`; each regime's tasks are drawn by an
+    // identity-keyed RNG below, so a swapped order relocates identical blocks.
+    for &regime in order {
         let regime_pool = pool
             .regime(regime)
             .ok_or_else(|| invalid("pool lacks a curriculum regime"))?;
@@ -986,11 +1045,41 @@ fn config_from_value(value: &ConfigValue) -> Result<BenchmarkConfig, BenchmarkEr
     let map = value
         .as_map()
         .ok_or(BenchmarkError::MalformedField { field: "config" })?;
+    // Absent means curriculum order: every pre-§30.3 manifest omits the field, so
+    // it must round-trip to `Regime::ALL` and re-hash to its stored value.
+    let regime_order = match map.get("regime_order") {
+        None => Regime::ALL,
+        Some(value) => parse_regime_order(value)?,
+    };
     Ok(BenchmarkConfig {
         stream_count: natural(map, "stream_count")?,
         tasks_per_regime: natural(map, "tasks_per_regime")?,
         checkpoint_size: natural(map, "checkpoint_size")?,
+        regime_order,
     })
+}
+
+/// Parse a `regime_order` list of labels into a fixed-size array of regimes.
+fn parse_regime_order(value: &ConfigValue) -> Result<[Regime; 5], BenchmarkError> {
+    let labels = value.as_list().ok_or(BenchmarkError::MalformedField {
+        field: "regime_order",
+    })?;
+    let regimes = labels
+        .iter()
+        .map(|entry| {
+            entry
+                .as_str()
+                .and_then(Regime::from_label)
+                .ok_or(BenchmarkError::MalformedField {
+                    field: "regime_order",
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    regimes
+        .try_into()
+        .map_err(|_| BenchmarkError::MalformedField {
+            field: "regime_order",
+        })
 }
 
 fn bins_from_value(value: &ConfigValue) -> Result<ComplexityBins, BenchmarkError> {
@@ -1197,6 +1286,78 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn regime_order_must_be_a_permutation_with_p_before_its_return() {
+        let swap = |order: [Regime; 5]| BenchmarkConfig {
+            regime_order: order,
+            ..BenchmarkConfig::default()
+        };
+        // The one preregistered §30.3 arm: S and T swapped.
+        swap([
+            Regime::P,
+            Regime::T,
+            Regime::S,
+            Regime::PReturn,
+            Regime::Mix,
+        ])
+        .validate()
+        .unwrap();
+        // A repeat is not a permutation.
+        assert!(
+            swap([
+                Regime::P,
+                Regime::P,
+                Regime::S,
+                Regime::PReturn,
+                Regime::Mix
+            ])
+            .validate()
+            .is_err()
+        );
+        // P' before P makes "the return of P" meaningless.
+        assert!(
+            swap([
+                Regime::PReturn,
+                Regime::S,
+                Regime::T,
+                Regime::P,
+                Regime::Mix
+            ])
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn curriculum_regime_order_is_omitted_but_a_swap_is_recorded() {
+        let curriculum = BenchmarkConfig::default();
+        let curriculum_json = canonical_config_serialization(&curriculum.to_config_value());
+        // Absent for the curriculum, so every pre-§30.3 manifest keeps its hash.
+        assert!(
+            !curriculum_json.contains("regime_order"),
+            "curriculum order must not appear in the hashed config"
+        );
+        assert_eq!(
+            config_from_value(&curriculum.to_config_value()).unwrap(),
+            curriculum
+        );
+
+        let swap = BenchmarkConfig {
+            regime_order: [
+                Regime::P,
+                Regime::T,
+                Regime::S,
+                Regime::PReturn,
+                Regime::Mix,
+            ],
+            ..BenchmarkConfig::default()
+        };
+        let swap_json = canonical_config_serialization(&swap.to_config_value());
+        assert!(swap_json.contains("regime_order"));
+        assert_ne!(curriculum_json, swap_json);
+        assert_eq!(config_from_value(&swap.to_config_value()).unwrap(), swap);
     }
 
     #[test]

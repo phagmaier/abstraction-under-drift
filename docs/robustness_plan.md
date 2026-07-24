@@ -105,18 +105,36 @@ the two groups:
 This is a property of the frozen implementation, not something to fix mid-Stage
 4. It is disclosed here so the arm is not read as a clean bound sweep.
 
+## §30.3 alternative regime order — preregistered 2026-07-23
+
+**One arm, declared here before it is generated or run.** After a human decision
+(sign-off recorded 2026-07-23), the curriculum order was made configurable
+(`BenchmarkConfig::regime_order`, default `Regime::ALL`; only the block *layout*
+moves, the pool is still curriculum-generated so its per-regime target sets and
+`P'`'s disjointness from `P` are unchanged) and one alternative order is frozen:
+
+- **Order:** `P → T → S → P′ → MIX` — the curriculum with the **`S` and `T`
+  shifts swapped**. `P` still leads and `P′` still returns after both shifts, so
+  the returning-regime semantics hold; only *selection-before-threshold* becomes
+  *threshold-before-selection*.
+- **Rationale:** it is the one clean permutation. `P` must lead and `P′` must
+  follow the shifts (it is *the return of* `P`), and `MIX` composes the motifs,
+  so it belongs last — which leaves the `S`/`T` order as the only free choice.
+- **What it tests:** whether any core conclusion depends on the shift order —
+  the adaptation metrics, and specifically whether the `T` collapse needs `T` to
+  arrive *second*. Because sampling is identity-keyed, the `S` and `T` blocks are
+  the *same tasks* as core, only relocated, so the arm isolates order alone.
+- **Reporting:** exploratory and **reported separately**, never merged into the
+  primary estimate (§30.3, preregistration §13). Run id `stage4-regime-tswap`;
+  manifest under `benchmarks/manifest-tswap/`, frozen with `--inspected-by` after
+  the pool audit — identical to the already-inspected core pool — is reviewed.
+- **Status: run 2026-07-23.** Human sign-off recorded in the frozen manifest's
+  inspection note. Results in `docs/robustness_report.md` §9: every core
+  conclusion survives the swap. The one incidental finding was a latent `ORACLE`
+  defect (it hardcoded the curriculum schedule), now fixed.
+
 ## Not run, and why
 
-- **§30.3 alternative regime orders — blocked, not skipped.** `Regime::ALL` in
-  `src/taskgen.rs` is a hardcoded `const` array in curriculum order, and both
-  `pool.rs` and `benchmark.rs` iterate it to lay out every stream. Changing the
-  order needs (a) a code change making the curriculum order configurable and
-  (b) a **new frozen benchmark manifest**, which `aud manifest` will not emit
-  without a recorded human inspection of the pool audit
-  (`--inspected-by WHO --note TEXT`). That gate is real, not advisory, and it is
-  not one an agent can self-certify. §30.3 also asks for the alternative orders
-  to be *preregistered*, which is a separate act from running them. This arm
-  needs a human decision before it can start.
 - **§30.6 five-input replication — not feasible as a robustness arm.** The
   domain is `u16` throughout: `semantics.rs` defines the universe as the 65,536
   functions on four inputs and the frozen truth-table convention packs exactly

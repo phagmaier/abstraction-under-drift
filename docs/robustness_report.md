@@ -8,17 +8,25 @@
 **Plan:** `docs/robustness_plan.md`, written before any arm was run.
 **Interpretation of the core result:** `docs/core_result.md`, written before Stage 4.
 
-Ten arms were declared and run, and **all ten are now valid.** The three
-macro-weight arms (§30.2, λ ∈ {0.25, 0.5, 1.0}) were void in the first pass —
-λ was declared, hashed, and validated but never reached the search machine, so
-every λ run reproduced core byte-for-byte (the diagnosis is preserved in §8 and
-in `runs/stage4-lambda*-void-prewiring/`). λ is now wired as a single cost model
-— the greedy-MDL miner scores compression under `w_A(λ)` **and** every priced
-library carries λ-weighted operators — and the three arms are rerun. Two of §30's
-six items (alternative regime orders, five-input replication) still cannot be run
-at all (§9). Nothing here replaces the primary result; where an arm reverses a
-core conclusion it is reported as a robustness finding beside
-`docs/core_result.md` §8.1, not as a correction to it.
+**Eleven arms are now valid.** Ten were declared in the plan (`N`, three λ, `K`
+×2, `W` ×2, `R` ×2), and one more — the §30.3 alternative regime order — was
+added after a recorded human sign-off (§9). Two histories on this file:
+
+- The three macro-weight arms (§30.2, λ ∈ {0.25, 0.5, 1.0}) were void in the
+  first pass — λ was declared, hashed, and validated but never reached the search
+  machine, so every λ run reproduced core byte-for-byte (diagnosis preserved in
+  §8 and in `runs/stage4-lambda*-void-prewiring/`). λ is now wired as a single
+  cost model — the greedy-MDL miner scores compression under `w_A(λ)` **and**
+  every priced library carries λ-weighted operators — and the three arms are rerun.
+- The regime-order arm (§30.3, `P,T,S,P′,MIX`) surfaced a latent defect: `ORACLE`
+  hardcoded the *curriculum* regime schedule, so under any reordering it applied
+  the wrong handcrafted library. It now reads the manifest's order (§9); the fix
+  is a no-op for every curriculum manifest, so no earlier run moves.
+
+Only one of §30's six items — five-input replication — still cannot be run (§10).
+Nothing here replaces the primary result; where an arm reverses a core conclusion
+it is reported as a robustness finding beside `docs/core_result.md` §8.1, not as a
+correction to it.
 
 Every arm: 12 streams × 7 conditions × 500 tasks, the frozen manifest, `seed =
 42`, **zero policy-update / pricing / resource-ceiling failures, and zero mining
@@ -30,26 +38,31 @@ differ), which is the regression that certifies the wiring.
 
 ## 1. Headline: what survives and what does not
 
-Counts are over the ten valid arms. The λ arms change two verdicts: the `T`
+Counts are over the eleven valid arms. Only λ changes any verdict: the `T`
 collapse — the project's firmest result — is the **one** contrast any Stage 4
-factor touches, and it is λ, not `N`/`K`/`W`/`R`, that touches it.
+factor touches, and it is λ, not `N`/`K`/`W`/`R`, nor the regime order, that
+touches it.
 
 | Preregistered contrast | Core | Valid arms agreeing | Verdict |
 |---|---|---|---|
-| **T collapse** (every learner worse than FLAT in `T`) | +3.9M…+7.3M | 7 / 7 for `N`/`K`/`W`/`R`; **softens under λ, dissolves at λ=1** | **Robust to `N`/`K`/`W`/`R`; broken only by λ** |
-| 1. `HISTORY-C − APPEND-C` < 0 | −11,193,304 | **10 / 10** intervals exclude zero | **Robust** |
-| 3-T. `APPEND-C − FLAT` > 0 after `T` | +669,013 | **10 / 10** exclude zero (shrinks with λ) | **Robust** |
-| 4. best learned beats `FLAT`, cost + solve | −15.7M, +3.53 pp | **10 / 10** exclude zero (strengthens with λ) | **Robust** |
-| 5. Spearman ρ < 0 | −0.300 | **9 / 10** exclude zero | **Robust except K=50** |
-| 3-S. `APPEND-C − FLAT` after `S` | null | 7 / 10 null; **K=50 and λ=1 reverse** | **Fragile** |
-| 2. `REPLAY-C − WINDOW-C` > 0 in `P′` | +1,313,639 | only **3 / 10** exclude zero | **NOT robust** |
+| **T collapse** (every learner worse than FLAT in `T`) | +3.9M…+7.3M | 8 / 8 for `N`/`K`/`W`/`R` + regime-swap; **softens under λ, dissolves at λ=1** | **Robust to everything but λ** |
+| 1. `HISTORY-C − APPEND-C` < 0 | −11,193,304 | **11 / 11** intervals exclude zero | **Robust** |
+| 3-T. `APPEND-C − FLAT` > 0 after `T` | +669,013 | **11 / 11** exclude zero (shrinks with λ) | **Robust** |
+| 4. best learned beats `FLAT`, cost + solve | −15.7M, +3.53 pp | **11 / 11** exclude zero (strengthens with λ) | **Robust** |
+| 5. Spearman ρ < 0 | −0.300 | **10 / 11** exclude zero | **Robust except K=50** |
+| 3-S. `APPEND-C − FLAT` after `S` | null | 8 / 11 null; **K=50 and λ=1 reverse** | **Fragile** |
+| 2. `REPLAY-C − WINDOW-C` > 0 in `P′` | +1,313,639 | only **4 / 11** exclude zero | **NOT robust** |
 
 The compression/leverage decoupling (ρ < 0) survives every arm but K=50. The
 replay reversal survives no arm — the three λ arms add three more nulls to
-contrast 2. And the `T` collapse, which no `N`/`K`/`W`/`R` value moved, softens
-monotonically as macros are priced less generously and is statistically gone by
-λ = 1 — but so is ORACLE's true-`MAJ` advantage, which is the tell that λ prices
-*all* macro leverage away rather than recovering the threshold regime (§3).
+contrast 2, though the regime swap keeps it significant. And the `T` collapse,
+which no `N`/`K`/`W`/`R` value and not even swapping the `S`/`T` shift order
+moved, softens monotonically as macros are priced less generously and is
+statistically gone by λ = 1 — but so is ORACLE's true-`MAJ` advantage, the tell
+that λ prices *all* macro leverage away rather than recovering the threshold
+regime (§3). The regime-order arm (§9) is the cleanest of all: the `S` and `T`
+blocks are the *same tasks* as core, only encountered in swapped order, and
+every core conclusion survives it.
 
 ---
 
@@ -71,6 +84,12 @@ mean paired per-stream differences; negative favours the first-named policy.
 | λ=0.25 | **`HISTORY-C`** | −7,598,491 | +656,797* | −181,025* | +744,142 | −20,415,666 | +6.57 pp | −0.239 |
 | λ=0.5 | **`REPLAY-C`** | −10,693,951 | +116,860* | −261,955* | +529,392 | −24,320,460 | **+12.23 pp** | −0.371 |
 | λ=1.0 | `WINDOW-C` | −8,035,577 | −6,027* | **−221,036** | +251,806 | −21,557,496 | **+13.57 pp** | −0.322 |
+| regime-swap | `WINDOW-C` | −9,307,802 | +1,403,090 | +108,446* | +544,473 | −15,832,385 | +4.33 pp | −0.255 |
+
+The regime-swap arm (`P,T,S,P′,MIX`, §9) tracks core on every contrast — its
+`WINDOW-C` best-learned line (−15.8M, +4.33 pp) is within noise of core's
+(−15.7M, +3.53 pp), and it is one of only four arms where contrast 2 excludes
+zero. Swapping which shift arrives second changes almost nothing.
 
 The λ arms move all seven contrasts because — unlike `N`/`K`/`W`/`R` — λ changes
 the cost model itself, so every learned and handcrafted operator is repriced.
@@ -117,6 +136,7 @@ fixed primitives):
 | W=200 | +4,463,874 | +7,314,092 | +4,880,950 | +4,843,730 | +4,948,476 | −7,417,580 |
 | R=25 | +4,463,874 | +7,314,092 | +4,880,950 | +4,511,154 | +3,897,770 | −7,417,580 |
 | R=100 | +4,463,874 | +7,314,092 | +4,880,950 | +4,511,154 | +4,113,523 | −7,417,580 |
+| regime-swap | +4,463,874 | +5,573,557 | +4,743,798 | +4,673,126 | +4,676,798 | −7,417,580 |
 | λ=0.25 | +5,065,263 | +6,939,862 | +4,024,402 | +4,038,996 | +4,511,462 | −6,237,349 |
 | λ=0.5 | +2,837,990\* | +5,217,232 | +861,142\* | +1,445,111\* | +715,903\* | −5,468,658 |
 | λ=1.0 | +236,362\* | +2,861,895 | −453,247\* | −280,132\* | −499,070\* | −1,475,319 |
@@ -124,10 +144,12 @@ fixed primitives):
 `*` marks a 95% stream-bootstrap interval that includes zero — i.e. no longer
 distinguishable from `FLAT`.
 
-**Across the seven `N`/`K`/`W`/`R` arms, 35 of 35 learned policy × arm cells are
-worse than `FLAT`** and `ORACLE` gains a flat 7.4M per stream in every one. Not
-one setting of `N`, `K`, `W`, or `R` recovers any part of the threshold regime,
-and the `ORACLE` column is *bit-identical* down all seven rows — none of those
+**Across the seven `N`/`K`/`W`/`R` arms plus the regime swap, 40 of 40 learned
+policy × arm cells are worse than `FLAT`** and `ORACLE` gains a flat 7.4M per
+stream in every one. Not one setting of `N`, `K`, `W`, or `R` recovers any part
+of the threshold regime, and neither does making `T` arrive *before* `S` instead
+of after it (regime-swap row): the collapse is indifferent to shift order. The
+`ORACLE` column is *bit-identical* down all eight of these rows — none of these
 factors touches `T` at all. `docs/core_result.md` §5.5 attributes this to the
 endogenous-corpus loop: `MAJ` is never mined because the enumerator returns the
 cheapest program for a truth table, not the generator's.
@@ -329,28 +351,68 @@ primary cost model, and the mechanism behind it is the one the core named.**
 
 ---
 
-## 9. Not run
+## 9. Regime order (§30.3): the curriculum's shift order drives nothing
 
-- **§30.3 alternative regime orders — blocked on a human decision.**
-  `taskgen::Regime::ALL` is a hardcoded `const` array in curriculum order that
-  `pool.rs` and `benchmark.rs` both iterate to lay out every stream. This needs
-  a code change to make the order configurable *and* a new frozen benchmark
-  manifest, and `aud manifest` refuses to freeze one without a recorded human
-  inspection of the pool audit (`--inspected-by WHO --note TEXT`). That gate is
-  real, not advisory, and is not one an agent can self-certify. §30.3 also asks
-  that the alternative orders be **preregistered**, which is a separate act from
-  running them.
+**One arm, preregistered (`docs/robustness_plan.md`) then run after a recorded
+human sign-off of the pool audit.** The curriculum block order was made
+configurable (`BenchmarkConfig::regime_order`; the frozen core manifest and every
+other arm are byte-unchanged, the field being omitted from the hash at the
+curriculum default) and one alternative frozen: **`P → T → S → P′ → MIX`**, the
+`S` and `T` shifts swapped. Run id `stage4-regime-tswap`, manifest hash
+`91bc880f…` under `benchmarks/manifest-tswap/`.
+
+The arm is exceptionally clean because it changes **only** the order. The pool is
+still generated in curriculum order and each regime is drawn by an identity-keyed
+RNG, so the swap manifest's pool content hash (`06bf7931…`) is *identical to the
+core manifest's* and the `S` and `T` blocks are the very same tasks — just
+relocated. Three conditions were therefore predicted to reproduce core exactly,
+per `(policy, stream, regime, target)`, and all three did:
+
+| Condition | cells differing from core | why |
+|---|---:|---|
+| `FLAT` | 0 / 6000 | never learns; per-task cost is order-free |
+| `ORACLE` | 0 / 6000 | now reads the manifest order (below); applies the right library per block |
+| `FROZEN-C` | 0 / 6000 | freezes on the first `P` block, which leads in both orders |
+| `APPEND-C`/`HISTORY-C`/`WINDOW-C`/`REPLAY-C` | 1504–2465 / 6000 | continuously adapt, so the order of `S` vs `T` in history changes their libraries |
+
+**Every preregistered contrast survives** (row `regime-swap` in §2): contrast 1
+−9.3M, 3-T +544k, 4 −15.8M / +4.33 pp, and ρ = −0.255 all exclude zero; 3-S is
+null as in core; contrast 2 stays significant (+1.4M). The `T` collapse holds at
+5 of 5 learners worse than `FLAT` (§3) even though `T` now arrives *before* `S`.
+Swapping which shift comes second moves the aggregate learner solve rates by at
+most ~2 pp. **No core conclusion depends on the curriculum's shift ordering.**
+
+### A latent `ORACLE` defect this arm exposed
+
+Before this arm, `Oracle::regime_for_task` mapped a task's block position through
+the hardcoded `Regime::ALL`, i.e. it assumed the *curriculum* schedule. Under any
+reordering that is wrong: on the first `stage4-regime-tswap` run `ORACLE` applied
+`MUX` during the `T` block and `MAJ` during the `S` block, and differed from core
+in 2003 cells. `ORACLE` is the one condition allowed regime knowledge (rule 2
+forbids it to every learner), so the fix is to give it the *true* schedule:
+`PolicyContext::regime_schedule`, set by the runner from the loaded manifest.
+Because a curriculum manifest carries the default order, the fix is a no-op for
+the core run and every other arm — reverified: `ORACLE` is now 0/6000 against
+core here, and the λ = 0 core reproduction is unchanged. The defect was invisible
+until an arm actually reordered the curriculum, which is the arm's incidental
+contribution to the codebase.
+
+---
+
+## 10. Not run
+
 - **§30.6 five-input replication — not feasible as a robustness arm.** The
   domain is `u16` throughout; `semantics.rs` defines the universe as the 65,536
   four-input functions and the frozen truth-table convention packs exactly 16
   assignment bits. `ExperimentConfig` validates `num_inputs` in `1..=5`, but
   nothing downstream honours any value but 4, and the committed base-complexity
   artifact enumerates the 4-input universe. This is a domain port plus a new
-  exact-complexity artifact. Both §30.6 and `to-do.md` mark it optional.
+  exact-complexity artifact. Both §30.6 and `to-do.md` mark it optional. It is
+  the only one of §30's six items still unrun.
 
 ---
 
-## 10. What Stage 4 changes in the core write-up
+## 11. What Stage 4 changes in the core write-up
 
 Nothing in `docs/core_result.md` §8.1 is retracted. Four entries gain a
 robustness qualifier:
@@ -360,10 +422,10 @@ robustness qualifier:
    `R = 50`, indistinguishable from zero at `R = 100`, where `REPLAY-C` becomes
    the best learned policy. The three λ arms agree — contrast 2 is null in all
    of them. Replay is not harmful; it was under-resourced.
-2. **§8.1 item 5 (ρ = −0.300)** — robust in nine of ten arms, **null only at
+2. **§8.1 item 5 (ρ = −0.300)** — robust in ten of eleven arms, **null only at
    `K = 50`**. The three λ arms keep it negative and significant (−0.239, −0.371,
-   −0.322). The decoupling is a property of frequent mining on small corpora, not
-   of the macro price.
+   −0.322), as does the regime swap (−0.255). The decoupling is a property of
+   frequent mining on small corpora, not of the macro price or the shift order.
 3. **§8.2's "aggregate win is parity-regime leverage"** — unchanged in direction
    and strengthened in magnitude by two different factors: at `K = 10` the best
    learned policy beats `FLAT` by 20.7M candidates and 6.85 pp, and under a
@@ -373,18 +435,27 @@ robustness qualifier:
 
 And two findings the core stated at full strength are now bounded:
 
-4. **The `T` collapse.** Robust to library maintenance — 35 of 35 learned
-   policy × arm cells lose to `FLAT` across the `N`/`K`/`W`/`R` arms, `ORACLE`
-   bit-identical throughout — but **not to the cost model**: it softens
-   monotonically with λ and is statistically gone by λ = 1 for four of five
-   policies, in lock-step with `ORACLE`'s own `MAJ` advantage. This *supports*
-   the core's compression/pollution diagnosis (§3); it does not reopen the
-   miner/corpus question.
+4. **The `T` collapse.** Robust to library maintenance *and to shift order* —
+   40 of 40 learned policy × arm cells lose to `FLAT` across the `N`/`K`/`W`/`R`
+   arms and the regime swap, `ORACLE` bit-identical throughout — but **not to the
+   cost model**: it softens monotonically with λ and is statistically gone by
+   λ = 1 for four of five policies, in lock-step with `ORACLE`'s own `MAJ`
+   advantage. This *supports* the core's compression/pollution diagnosis (§3); it
+   does not reopen the miner/corpus question.
 5. **§7's core headline "no learned policy beats `FLAT`"** is specific to the
-   λ = 0 primary cost model. It holds there and at every `N`/`K`/`W`/`R` setting,
-   but under a less generous macro price the learners *do* beat `FLAT` — by up to
-   13.6 pp — because that price removes the vocabulary pollution the core named
-   as the cause. The negative headline and its mechanism are the same fact (§8).
+   λ = 0 primary cost model. It holds there and at every `N`/`K`/`W`/`R` setting
+   and under the regime swap, but under a less generous macro price the learners
+   *do* beat `FLAT` — by up to 13.6 pp — because that price removes the vocabulary
+   pollution the core named as the cause. The negative headline and its mechanism
+   are the same fact (§8).
+
+And one conclusion is newly *established* rather than bounded:
+
+6. **No conclusion depends on the curriculum's shift ordering.** The `P,T,S,P′,MIX`
+   arm (§9) swaps the `S` and `T` blocks — the same tasks, relocated — and every
+   preregistered contrast survives, including the `T` collapse with `T` now second.
+   Order-independence of the shift schedule was assumed by the core write-up; it is
+   now measured.
 
 ## Reproducing
 
@@ -402,3 +473,17 @@ published core number exactly, which is the check that the numbers above are
 comparable to the core's. For the λ arms, `<arm>` is `lambda025` / `lambda050`
 / `lambda100`; contrast 5 (Spearman ρ over `analysis/leverage.json`, stream
 bootstrap) is −0.239 / −0.371 / −0.322, all intervals excluding zero.
+
+The regime-swap arm uses its own manifest and the unchanged core config:
+
+```bash
+target/release/aud manifest --regime-order "P,T,S,P',MIX" \
+  --output benchmarks/manifest-tswap --inspected-by WHO --note TEXT
+target/release/aud run --config configs/core.json \
+  --manifest benchmarks/manifest-tswap/benchmark_manifest.json \
+  --streams 12 --run-id stage4-regime-tswap
+```
+
+Its pool content hash is identical to the core manifest's (`06bf7931…`), so the
+`S`/`T` blocks are the same tasks relocated; its ρ is −0.255, interval excluding
+zero.

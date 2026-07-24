@@ -526,13 +526,13 @@ reversed (contrast 2, replay in P′; contrast 5, ρ = −0.300), one null (3-S)
 
 One factor at a time around the frozen primary config. **No Cartesian product.**
 
-**Ten arms declared in `docs/robustness_plan.md` before running; all ten now
-valid** (the three λ arms, once void, are wired and rerun). Results in
-`docs/robustness_report.md`. Zero failures and zero mining blackouts in every
-arm. The `T` collapse is robust to `N`/`K`/`W`/`R` (35 of 35 cells) but softens
-under λ and dissolves at λ = 1; contrasts 1/4/5 robust; contrast 2 **not**
-robust. Two §30 items remain unrunnable: alternative regime orders (human
-inspection gate + preregistration) and five-input (a domain port).
+**Eleven arms now valid**: the ten declared in `docs/robustness_plan.md` (`N`,
+three λ once-void-now-wired, `K`×2, `W`×2, `R`×2) plus the §30.3 regime-order arm
+added after a human sign-off. Results in `docs/robustness_report.md`. Zero
+failures and zero mining blackouts in every arm. The `T` collapse is robust to
+`N`/`K`/`W`/`R` and to the regime swap (40 of 40 cells) but softens under λ and
+dissolves at λ = 1; contrasts 1/4/5 robust; contrast 2 **not** robust. Only
+five-input (§30.6, a domain port) remains unrunnable of §30's six items.
 
 - [x] `N=16` — run `stage4-n16`. `HISTORY-C` becomes the best learned policy
       (58.33% → 60.28%); core conclusions survive. **Caveat recorded before the
@@ -555,11 +555,20 @@ inspection gate + preregistration) and five-input (a domain port).
       λ = 1, while ORACLE degrades — the vocabulary-pollution mechanism the core
       named. The `T` collapse dissolves by λ = 1 (§3); contrasts 1/4/5 robust;
       contrast 2 null in all three arms.
-- [ ] Alternative regime orders (reported separately, never merged into the main
-      estimate). **BLOCKED on a human decision.** `Regime::ALL` is a hardcoded
-      `const` array; this needs a code change *and* a new frozen manifest, and
-      `aud manifest` will not freeze one without a recorded human inspection
-      (`--inspected-by WHO`). §30.3 also asks the orders be preregistered.
+- [x] Alternative regime order (reported separately, never merged into the main
+      estimate). **DONE** after a recorded human sign-off (2026-07-23). Was blocked
+      on that decision plus a code change: `BenchmarkConfig::regime_order` now makes
+      the curriculum order configurable (`aud manifest --regime-order`; omitted from
+      the hash at the default, so the frozen core manifest and every other arm are
+      byte-unchanged), preregistered in `docs/robustness_plan.md`, and frozen with
+      `--inspected-by` after the pool audit — identical to the core pool
+      (`06bf7931…`) — was reviewed. One arm: **`P,T,S,P′,MIX`** (S/T swapped), run
+      `stage4-regime-tswap`. Only the block layout moves; the S/T blocks are the
+      *same tasks* relocated. **Every core conclusion survives** (§9 of the report):
+      contrasts 1/3-T/4 robust, 3-S null, 2 significant, ρ=−0.255, T collapse 5/5.
+      Exposed and fixed a latent defect — `ORACLE` hardcoded the curriculum
+      schedule; it now reads the manifest order (`PolicyContext::regime_schedule`),
+      a no-op for curriculum manifests.
 - [x] `K ∈ {10, 50}` — runs `stage4-k10`, `stage4-k50`. **`K=10` is the best arm
       in Stage 4** (63.85% solve, −20,687,868 vs FLAT, +6.85 pp) at ~3× the
       selection meta-cost. `K=50` is the only arm that breaks findings: ρ goes

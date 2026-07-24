@@ -594,10 +594,21 @@ pub struct PolicyContext {
     /// is at greedy rank 4 behind three 2-node concepts, so a filtered top-3
     /// would drop it while a filtered top-12 keeps it (`docs/pilot_report.md`).
     pub overmine_factor: usize,
+    /// The manifest's regime block order (§30.3).  **Only `ORACLE` reads this** —
+    /// it is the one condition allowed regime knowledge, so under a reordered
+    /// curriculum it must apply the *reordered* handcrafted schedule rather than
+    /// the hardcoded curriculum one.  Every learner is structurally barred from
+    /// regime labels (rule 2), so this field cannot leak into them.  Defaults to
+    /// [`Regime::ALL`]; the runner overrides it from the loaded manifest.
+    pub regime_schedule: [Regime; 5],
 }
 
 impl PolicyContext {
     /// Derive the shared context for one stream of a validated run config.
+    ///
+    /// `regime_schedule` defaults to the curriculum order; the runner replaces it
+    /// with the loaded manifest's order so `ORACLE` stays a true oracle under a
+    /// §30.3 reordering.
     pub fn from_config(config: &ExperimentConfig, stream_id: u32) -> Result<Self, SchemaError> {
         config.validate()?;
         Ok(Self {
@@ -613,6 +624,7 @@ impl PolicyContext {
             },
             reservoir_seed: reservoir_seed(config.random_seed, stream_id),
             overmine_factor: DEFAULT_OVERMINE_FACTOR,
+            regime_schedule: Regime::ALL,
         })
     }
 
@@ -1035,10 +1047,13 @@ impl Oracle {
         })
     }
 
-    /// The curriculum regime covering `task_index` (§8.5: fixed order, equal blocks).
+    /// The regime covering `task_index` under the manifest's block order (§8.5:
+    /// fixed order, equal blocks).  Reads `ctx.regime_schedule`, so a §30.3
+    /// reordering moves ORACLE's handcrafted libraries with the blocks.
     pub fn regime_for_task(&self, task_index: usize) -> Regime {
+        let schedule = &self.ctx.regime_schedule;
         let position = task_index / self.tasks_per_regime;
-        Regime::ALL[position.min(Regime::ALL.len() - 1)]
+        schedule[position.min(schedule.len() - 1)]
     }
 
     /// The §10.2 mapping: `P`/`P'` → XOR, `S` → MUX, `T` → MAJ, `MIX` → all three.
@@ -1787,6 +1802,7 @@ mod tests {
             mine_config: MineConfig::default(),
             reservoir_seed: reservoir_seed(42, 0),
             overmine_factor: DEFAULT_OVERMINE_FACTOR,
+            regime_schedule: Regime::ALL,
         }
     }
 
@@ -1994,6 +2010,34 @@ mod tests {
             let library = flat.library_for_next_block(&view, checkpoint).unwrap();
             assert_eq!(library, SearchLibrary::base());
         }
+    }
+
+    #[test]
+    fn oracle_follows_the_manifest_regime_order_not_the_curriculum() {
+        // §30.3: under a swapped (P, T, S, P', MIX) layout, ORACLE must place MAJ
+        // on the second block and MUX on the third — otherwise it is a mis-cued
+        // oracle, applying MUX during T. Every learner ignores this field.
+        let mut ctx = test_context();
+        ctx.regime_schedule = [
+            Regime::P,
+            Regime::T,
+            Regime::S,
+            Regime::PReturn,
+            Regime::Mix,
+        ];
+        let oracle = Oracle::with_tasks_per_regime(ctx, 10).unwrap();
+        assert_eq!(oracle.regime_for_task(0), Regime::P);
+        assert_eq!(
+            oracle.regime_for_task(10),
+            Regime::T,
+            "second block is now T"
+        );
+        assert_eq!(
+            oracle.regime_for_task(20),
+            Regime::S,
+            "third block is now S"
+        );
+        assert_eq!(oracle.regime_for_task(30), Regime::PReturn);
     }
 
     #[test]

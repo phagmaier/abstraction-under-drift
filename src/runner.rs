@@ -959,12 +959,16 @@ pub fn run_experiment(
         }
         let tasks = &stream.tasks[..attempted];
         for name in &plan.config.policies {
-            let context =
+            let mut context =
                 PolicyContext::from_config(plan.config, stream.stream_id).map_err(|error| {
                     RunnerError::Configuration {
                         message: error.to_string(),
                     }
                 })?;
+            // ORACLE must see the manifest's actual block order (§30.3); every
+            // other condition ignores this field. Curriculum manifests carry the
+            // default order, so this is a no-op for every pre-§30.3 run.
+            context.regime_schedule = plan.manifest.config.regime_order;
             let mut policy =
                 build_policy(*name, &context).map_err(|error| RunnerError::Configuration {
                     message: error.to_string(),

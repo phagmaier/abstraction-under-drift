@@ -69,6 +69,10 @@ Options:
   --seed N            Pool/stream master seed (default 20260720)
   --streams N         Streams in the manifest (default 12, the §13.1 minimum)
   --output DIR        Where to write the manifest (default benchmarks/manifest)
+  --regime-order LIST Five comma-separated regime labels laying out each stream
+                      (default P,S,T,P',MIX). A non-default permutation is the
+                      §30.3 arm; P must precede its return P'. Only the block
+                      layout changes — the pool is still curriculum-generated.
   --inspected-by WHO  Records who reviewed the audit sample. Required to write.
   --note TEXT         Free-text inspection findings. Required to write.
 
@@ -207,6 +211,18 @@ fn run_leverage_gate(arguments: &[String]) -> ExitCode {
     }
 }
 
+/// Parse a `--regime-order` argument (e.g. `P,T,S,P',MIX`) into a regime array.
+/// Returns `None` for anything that is not five valid labels; whether they form
+/// a legal permutation is enforced later by `BenchmarkConfig::validate`.
+fn parse_regime_order_arg(value: String) -> Option<[aud::taskgen::Regime; 5]> {
+    value
+        .split(',')
+        .map(|label| aud::taskgen::Regime::from_label(label.trim()))
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .ok()
+}
+
 /// `aud manifest` — generate a pool, print its audit, and gate on inspection.
 fn run_manifest(arguments: &[String]) -> ExitCode {
     let mut seed: u64 = 20_260_720;
@@ -214,6 +230,7 @@ fn run_manifest(arguments: &[String]) -> ExitCode {
     let mut output = PathBuf::from("benchmarks/manifest");
     let mut inspected_by: Option<String> = None;
     let mut note: Option<String> = None;
+    let mut regime_order = aud::taskgen::Regime::ALL;
 
     let mut index = 0;
     while index < arguments.len() {
@@ -246,6 +263,17 @@ fn run_manifest(arguments: &[String]) -> ExitCode {
             },
             "--note" => match take(index, "--note") {
                 Some(value) => note = Some(value),
+                None => return ExitCode::from(2),
+            },
+            "--regime-order" => match take(index, "--regime-order").map(parse_regime_order_arg) {
+                Some(Some(value)) => regime_order = value,
+                Some(None) => {
+                    eprintln!(
+                        "aud manifest: --regime-order must be five comma-separated regime labels \
+                         (a permutation of P,S,T,P',MIX)"
+                    );
+                    return ExitCode::from(2);
+                }
                 None => return ExitCode::from(2),
             },
             other => {
@@ -298,6 +326,7 @@ fn run_manifest(arguments: &[String]) -> ExitCode {
 
     let config = BenchmarkConfig {
         stream_count: streams,
+        regime_order,
         ..BenchmarkConfig::default()
     };
     let bundle = match BenchmarkBundle::generate(seed, &pool, &audit, &tables, config) {
