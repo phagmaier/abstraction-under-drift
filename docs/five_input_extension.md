@@ -70,4 +70,11 @@ versus `FLAT`.
   ORACLE, RANDOM controls, or the full seven-policy matrix. Its result must not
   be merged with the four-input core statistics.
 - `ExperimentConfig` is four-input only. It now rejects `num_inputs = 5`, so a
-  four-input `aud run` cannot silently claim a five-input provenance.
+   four-input `aud run` cannot silently claim a five-input provenance.
+
+## Completed Extension
+
+The prescribed pilot, manifest inspection, and paired 12-stream run completed
+on 2026-07-23. `docs/five_input_extension_result.md` records the pilot
+histogram, selected bins, artifact hashes, and extension-only paired result.
+It is not pooled with the Stage 3 or Stage 4 analyses.

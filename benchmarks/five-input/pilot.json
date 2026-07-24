@@ -1,0 +1,1 @@
+{"exact_language_cost_histogram": {"1": 3, "2": 3, "3": 1, "4": 3, "5": 2, "6": 2, "7": 1, "8": 2}, "extension_provenance": "five-input-sparse-ledger-v1", "input_count": 5, "ledger_budget": 100000, "logical_candidate_count": 9078, "samples": 24, "seed": 30060601}

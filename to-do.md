@@ -579,13 +579,13 @@ dissolves at λ = 1; contrasts 1/4/5 robust; contrast 2 **not** robust. Only
       running (one halving, one doubling each). `W=50` nearly matches `K=10`;
       **`R=100` makes `REPLAY-C` the best learned policy and collapses contrast
       2's penalty to +289,723, interval including zero.**
-- [x] Optional five-input headline extension pipeline. **IMPLEMENTED, NOT
-       YET RUN** — `aud five-input` has independent `u32` semantics and a
-       target-specific sparse exact ledger rather than misusing the frozen
-       four-input `u16` artifact. It permits only `WINDOW-C` versus `FLAT`,
-       requires pilot-observed bins and a separate manifest inspection record,
-       and never enters the primary-run analysis. See
-       `docs/five_input_extension.md`.
+- [x] Optional five-input headline extension. **COMPLETED AS A SEPARATE
+        EXTENSION** — `aud five-input` has independent `u32` semantics and a
+        target-specific sparse exact ledger rather than misusing the frozen
+        four-input `u16` artifact. The pilot selected bins `3-4`, `5-6`, and
+        `7-8`; the separately inspected 12-stream manifest ran only `WINDOW-C`
+        versus `FLAT`. The result is extension-only and never enters the
+        primary-run analysis; see `docs/five_input_extension_result.md`.
 
 ---
 

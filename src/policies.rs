@@ -73,6 +73,7 @@ use crate::taskgen::Regime;
 pub struct TaskSolutionProvenance {
     pub task_index: usize,
     pub expanded_solution: Node,
+    input_count: u32,
 }
 
 impl TaskSolutionProvenance {
@@ -91,6 +92,7 @@ impl TaskSolutionProvenance {
         Ok(Self {
             task_index,
             expanded_solution,
+            input_count: 4,
         })
     }
 
@@ -103,6 +105,7 @@ impl TaskSolutionProvenance {
         Ok(Self {
             task_index,
             expanded_solution,
+            input_count: 5,
         })
     }
 }
@@ -460,11 +463,14 @@ fn validate_provenance(provenance: &[TaskSolutionProvenance]) -> Result<(), Cand
                 task_index: solution.task_index,
             });
         }
-        validate_node(&solution.expanded_solution, &Library::new(), None).map_err(|source| {
-            CandidateFilterError::InvalidTaskSolution {
-                task_index: solution.task_index,
-                source,
-            }
+        let validation = if solution.input_count == 5 {
+            crate::ast::validate_base_program_5(&solution.expanded_solution, &Library::new())
+        } else {
+            validate_node(&solution.expanded_solution, &Library::new(), None)
+        };
+        validation.map_err(|source| CandidateFilterError::InvalidTaskSolution {
+            task_index: solution.task_index,
+            source,
         })?;
     }
     Ok(())
@@ -2319,5 +2325,13 @@ mod tests {
         for policy in every_policy(&ctx) {
             assert!(PolicyName::ALL.contains(&policy.name()));
         }
+    }
+
+    #[test]
+    fn five_input_provenance_remains_valid_in_the_shared_candidate_filter() {
+        let solution =
+            TaskSolutionProvenance::from_expanded_5(0, and(var(4), not(var(0)))).unwrap();
+
+        validate_provenance(&[solution]).unwrap();
     }
 }
